@@ -42,8 +42,10 @@
  *   servicesize=PX service list text (20)
  *   labelsize=PX  "NEXT" / "SERVICE" labels (18)
  *   split=N       % of the slide area for the current slide (58); next gets the rest
- *   float=1       let the divide float up to just under the current slide's text,
- *                 giving the next slide the rest; split is then the lowest it goes
+ *   float=1       put the divide just under the current slide's text, giving the
+ *                 next slide the rest. A tall verse pushes it down rather than
+ *                 shrinking; current text only shrinks if it's too wide (a word
+ *                 that can't wrap). split then only applies to picture slides.
  *                 (next is kept big so it's readable if the slide change is late)
  *   notes=N       % of the slide area for presentation notes (20); 0 hides them
  *   notessize=PX  notes text (22)
@@ -409,8 +411,14 @@
     var H = box.clientHeight, W = box.clientWidth;
     if (!H || !W) { return; }
     var role = box.getAttribute('data-size') === 'cur' ? 'cur' : 'next';
+    // float=1: a tall current verse pushes the divide down instead of shrinking,
+    // so only text too wide for the screen (a word that can't wrap) shrinks.
+    var widthOnly = FLOAT && !FIT_GROW && role === 'cur';
+    var fits = function () { return (widthOnly || inner.offsetHeight <= H) && inner.scrollWidth <= W; };
     var lo = 10, hi;
     inner.style.marginTop = '0px';
+    // break-word would split a long word mid-word instead of letting it count as too wide
+    inner.style.wordWrap = inner.style.overflowWrap = widthOnly ? 'normal' : '';
     if (!FIT_GROW && role === 'next') {
       inner.style.fontSize = Math.max(lo, textSize(role)) + 'px';
       inner.style.marginTop = (VALIGN_MIDDLE ? Math.max(0, Math.floor((H - inner.offsetHeight) / 2)) + 'px' : '0px');
@@ -421,16 +429,16 @@
     } else {
       hi = Math.max(lo, textSize(role));
       inner.style.fontSize = hi + 'px';
-      if (inner.offsetHeight <= H && inner.scrollWidth <= W) { lo = hi; } // fits: done
+      if (fits()) { lo = hi; } // fits: done
     }
     // binary search for the largest size that fits (~8 layouts; cheap on a Pi)
     while (hi - lo > 1) {
       var mid = Math.floor((lo + hi) / 2);
       inner.style.fontSize = mid + 'px';
-      if (inner.offsetHeight <= H && inner.scrollWidth <= W) { lo = mid; } else { hi = mid; }
+      if (fits()) { lo = mid; } else { hi = mid; }
     }
     inner.style.fontSize = hi + 'px';
-    if (!(inner.offsetHeight <= H && inner.scrollWidth <= W)) { inner.style.fontSize = lo + 'px'; }
+    if (!fits()) { inner.style.fontSize = lo + 'px'; }
     inner.style.marginTop = (VALIGN_MIDDLE ? Math.max(0, Math.floor((H - inner.offsetHeight) / 2)) + 'px' : '0px');
   }
 
@@ -484,10 +492,10 @@
   }
 
   /**
-   * float=1: move the divide up to just under the current slide's text, giving
-   * the next slide the rest. The CSS split (split=N) is the lowest it can go;
-   * the current text is first sized against that, so a long verse still shrinks
-   * to fit there exactly as without float.
+   * float=1: put the divide just under the current slide's text, giving the
+   * next slide the rest. A short slide moves it up; a tall verse pushes it down
+   * (current text isn't shrunk for height in float mode), as far as the bottom
+   * of the slide area. The CSS split only matters for picture slides.
    */
   var FLOAT_GAP = 16; // px between the current text and the divide
 
@@ -497,10 +505,10 @@
     if (!curEl || !nxtEl || !inner) { return; }
     inner.style.marginTop = '0px'; // float implies top-aligned current text
     var used = curBox.offsetTop + inner.offsetHeight + FLOAT_GAP;
-    if (used < curEl.offsetHeight) {
-      curEl.style.height = used + 'px';
-      nxtEl.style.top = used + 'px';
-    }
+    var lowest = nxtEl.offsetTop + nxtEl.offsetHeight; // bottom of the next area (above any notes)
+    used = Math.min(used, lowest);
+    curEl.style.height = used + 'px';
+    nxtEl.style.top = used + 'px';
   }
 
   function fitAll() {
@@ -526,7 +534,7 @@
 
   // ------------------------------------------------------------------ debug
 
-  var VERSION = '8';
+  var VERSION = '9';
 
   /** ?debug=1: what the page actually received and is doing, for troubleshooting on a TV. */
   function updateDebug() {

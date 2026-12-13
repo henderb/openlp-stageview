@@ -135,7 +135,7 @@ Common ones:
 | `servicesize` | `20` px | service list text |
 | `labelsize` | `18` px | NEXT / SERVICE labels |
 | `split` | `58` % | current slide's share of the slide area; next gets the rest |
-| `float=1` | off | the divide floats up to just under the current slide's text, and the next slide gets the rest. `split` becomes the lowest the divide can go |
+| `float=1` | off | the divide sits just under the current slide's text, and the next slide gets the rest. A tall verse pushes it down instead of shrinking: current text only shrinks if it's too wide (a word that can't wrap). `split` then only applies to picture slides |
 | `notes` | `20` % | presentation notes band, `0` hides it |
 | `notessize` | `22` px | notes text |
 | `cursize` | 6.5% of screen height (70px at 1080p) | current-slide text size, the same on every slide |
@@ -144,7 +144,8 @@ Common ones:
 | `curmax` / `nextmax` | `30` / `45` % | with `fit=1` only: largest text, as % of its area's height |
 
 A **current** slide too long to fit at `cursize` shrinks just enough to fit, so
-the lyrics being sung are never cut off. A **next** slide always stays at
+the lyrics being sung are never cut off. With `float=1` it doesn't shrink for height:
+the divide moves down instead, and it only shrinks if it's too wide. A **next** slide always stays at
 `nextsize`: if it's too long, it runs off the bottom of the screen. Every other
 slide stays at exactly the size you set.
 
