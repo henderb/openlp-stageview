@@ -39,9 +39,14 @@
  *                 (next is kept big so it's readable if the slide change is late)
  *   notes=N       % of the slide area for presentation notes (20); 0 hides them
  *   notessize=PX  notes text (22)
+ *   cursize=PX    current-slide text size (6.5% of screen height, e.g. 70px at 1080p)
+ *   nextsize=PX   next-slide and "Next:" text size (5.5% of screen height, e.g. 59px at 1080p)
+ *                 Every slide uses the same size. A slide too long to fit at that
+ *                 size shrinks just enough to fit (never grows) rather than being
+ *                 cut off.
+ *   fit=1         old behaviour: grow/shrink each slide to fill its area, capped by
  *   curmax=N      largest current-slide text, as % of its area's height (30)
- *   nextmax=N     largest next-slide / "Next:" text, as % of its area's height (45)
- *                 (slide text still auto-shrinks to fit; these only cap it)
+ *   nextmax=N     largest next-slide text, as % of its area's height (45)
  */
 (function () {
   'use strict';
@@ -62,8 +67,16 @@
   function num(v, dflt) { var n = parseFloat(v); return isNaN(n) ? dflt : n; }
   function has(k) { return opts[k] != null && !isNaN(parseFloat(opts[k])); }
 
-  var CUR_MAX = num(opts.curmax, 30) / 100;
-  var NEXT_MAX = num(opts.nextmax, 45) / 100;
+  var FIT_GROW = opts.fit === '1';
+  var FIT_MAX = { cur: num(opts.curmax, 30) / 100, next: num(opts.nextmax, 45) / 100 };
+
+  /** Fixed slide text sizes in px: given in the URL, or a share of the screen height. */
+  function textSize(role) {
+    var s = num(opts.scale, 1);
+    var h = window.innerHeight || document.documentElement.clientHeight || 720;
+    if (role === 'cur') { return Math.round(has('cursize') ? num(opts.cursize, 0) * s : h * 0.065 * s); }
+    return Math.round(has('nextsize') ? num(opts.nextsize, 0) * s : h * 0.055 * s);
+  }
 
   /**
    * Turn the size options into CSS. Only options that were given (or scale)
@@ -320,19 +333,19 @@
     if (cur.img) {
       h += '<div class="box img-box"><img src="' + esc(cur.img) + '" alt=""></div>';
     } else {
-      h += '<div class="box" data-max="' + CUR_MAX + '"><div class="fit">' + slideBody(cur) + '</div></div>';
+      h += '<div class="box" data-size="cur"><div class="fit">' + slideBody(cur) + '</div></div>';
     }
     h += '</div>';
 
     if (nxt) {
       // next slide, with a small label + verse tag above it
       h += '<div class="nxt"><div class="label">Next<span class="tag">' + esc(slideLabel(nxt)) + '</span></div>' +
-        '<div class="box" data-max="' + NEXT_MAX + '"><div class="fit">' +
+        '<div class="box" data-size="next"><div class="fit">' +
         (nxt.img && !nxt.text ? esc(nxt.title || '') : slideBody(nxt)) +
         '</div></div></div>';
     } else {
       // last slide of the item: "Next: <title>" fills the space below, no label
-      h += '<div class="nxt nxt-item"><div class="box" data-max="' + NEXT_MAX + '"><div class="fit">' +
+      h += '<div class="nxt nxt-item"><div class="box" data-size="next"><div class="fit">' +
         '<span id="next-item-hint" class="next-item">' + esc(nextItemHint()) + '</span>' +
         '</div></div></div>';
     }
@@ -367,15 +380,27 @@
 
   // ------------------------------------------------------- post-render work
 
-  /** Shrink/grow text so it fills its box without overflowing, then centre it. */
+  /**
+   * Size a slide's text, then centre it vertically. By default every slide gets
+   * the same fixed size; only one that would overflow its area at that size is
+   * shrunk, just enough to fit, so lyrics are never cut off. With fit=1 the text
+   * instead grows/shrinks to fill the area.
+   */
   function fitBox(box) {
     var inner = box.firstChild;
     if (!inner || inner.nodeType !== 1 || !hasClass(inner, 'fit')) { return; }
     var H = box.clientHeight, W = box.clientWidth;
     if (!H || !W) { return; }
-    var maxFrac = parseFloat(box.getAttribute('data-max')) || 0.3;
-    var lo = 10, hi = Math.max(lo, Math.floor(H * maxFrac));
+    var role = box.getAttribute('data-size') === 'cur' ? 'cur' : 'next';
+    var lo = 10, hi;
     inner.style.marginTop = '0px';
+    if (FIT_GROW) {
+      hi = Math.max(lo, Math.floor(H * FIT_MAX[role]));
+    } else {
+      hi = Math.max(lo, textSize(role));
+      inner.style.fontSize = hi + 'px';
+      if (inner.offsetHeight <= H && inner.scrollWidth <= W) { lo = hi; } // fits: done
+    }
     // binary search for the largest size that fits (~8 layouts; cheap on a Pi)
     while (hi - lo > 1) {
       var mid = Math.floor((lo + hi) / 2);

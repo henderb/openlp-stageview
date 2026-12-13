@@ -13,7 +13,8 @@ old iPads and IE11. The official Angular remote doesn't load on those.
 
 It shows:
 
-- **Current slide:** the text is sized to fill its area automatically
+- **Current slide:** the same text size on every slide (adjustable). A slide too
+  long to fit shrinks just enough, rather than being cut off
 - **Next slide:** kept large so it's readable if the slide change is late. On the
   last slide of an item it shows **Next: _title of the next service item_**
 - **Verse order** in the header (V1 C1 V2 C1 …) with the live slide highlighted
@@ -86,7 +87,18 @@ in `stage.html`, so TV browsers don't keep showing cached copies.
 
 ## URL options
 
-Combine them like `?align=left&scale=1.3&safe=2`.
+Add them to the end of the URL and join them with `&`, like
+`http://<openlp-ip>:4316/stage/htmx-stage/?sidebar=0&align=left&cursize=80`.
+
+Common ones:
+
+| To… | Add |
+|---|---|
+| hide the service order sidebar | `?sidebar=0` |
+| left-align slide text | `?align=left` |
+| make slide text bigger/smaller | `?cursize=80&nextsize=60` (px) |
+| make everything bigger/smaller | `?scale=1.3` |
+| keep text clear of TV edges | `?safe=3` |
 
 ### Behaviour
 
@@ -116,7 +128,13 @@ Combine them like `?align=left&scale=1.3&safe=2`.
 | `split` | `58` % | current slide's share of the slide area; next gets the rest |
 | `notes` | `20` % | presentation notes band, `0` hides it |
 | `notessize` | `22` px | notes text |
-| `curmax` / `nextmax` | `30` / `45` % | largest text, as % of its area's height (text still shrinks to fit) |
+| `cursize` | 6.5% of screen height (70px at 1080p) | current-slide text size, the same on every slide |
+| `nextsize` | 5.5% of screen height (59px at 1080p) | next-slide and "Next:" text size |
+| `fit=1` | off | old behaviour: grow/shrink each slide to fill its area instead of a fixed size |
+| `curmax` / `nextmax` | `30` / `45` % | with `fit=1` only: largest text, as % of its area's height |
+
+A slide too long to fit at `cursize`/`nextsize` shrinks just enough to fit, so
+lyrics are never cut off. Every other slide stays at exactly the size you set.
 
 ## Running unattended
 
