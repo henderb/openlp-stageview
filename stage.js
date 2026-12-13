@@ -1,0 +1,727 @@
+/*
+ * OpenLP stage view: htmx + plain ES5, built to run unattended on signage
+ * players (Yodeck / Raspberry Pi) and smart-TV browsers.
+ *
+ * htmx fetches the OpenLP v2 JSON endpoints; two small htmx extensions turn the
+ * JSON into HTML (transformResponse). OpenLP's websocket (port from
+ * /api/v2/core/system, normally 4317) tells us *when* to re-fetch. If the
+ * websocket can't be used, it falls back to polling. Where htmx can't run
+ * (old TV browsers; see the loader in stage.html) a plain XMLHttpRequest path
+ * renders the same HTML.
+ *
+ * Deliberately ES5 only (no let/const/arrow functions/fetch/Promise/classList).
+ *
+ * URL options (e.g. /stage/htmx-stage/?clock=12&safe=3&sidebar=30):
+ *
+ *   Behaviour
+ *   clock=12|24   force clock format (default: OpenLP's "12 hour" remote setting)
+ *   plain=1       show plain lyrics instead of OpenLP's formatted HTML
+ *   colors=0      drop formatting-tag colours ({r}, {bl}, ...) and use stage colours.
+ *                 By default they're kept, but too-dark ones ({b} black, {bl} blue,
+ *                 {pp} purple) are lightened so they can't vanish on the black stage.
+ *   align=left|center|right   text alignment of the slide areas (center)
+ *   poll=1        never use the websocket, always poll
+ *   reload=H      reload the page every H hours to shed memory on long-running
+ *                 players (default 12, 0 = never). Waits for a quiet moment and
+ *                 only reloads if OpenLP is reachable.
+ *   htmx=0|1      force the plain-XHR path / force htmx (see stage.html)
+ *
+ *   Sizes (defaults in brackets; px values are multiplied by scale)
+ *   scale=N       multiply every px size below (1). Try 0.7 on 720p, 1.5 on big TVs
+ *   safe=N        keep N% clear at every edge for TV overscan (0)
+ *   header=PX     header bar height (56); clock and title follow it
+ *   clocksize=PX  clock text (36)
+ *   titlesize=PX  item title text (26)
+ *   sidebar=N     service sidebar width in % (24); 0 hides it (service=0 too)
+ *   servicesize=PX service list text (20)
+ *   labelsize=PX  "NEXT" / "SERVICE" labels (18)
+ *   split=N       % of the slide area for the current slide (58); next gets the rest
+ *                 (next is kept big so it's readable if the slide change is late)
+ *   notes=N       % of the slide area for presentation notes (20); 0 hides them
+ *   notessize=PX  notes text (22)
+ *   curmax=N      largest current-slide text, as % of its area's height (30)
+ *   nextmax=N     largest next-slide / "Next:" text, as % of its area's height (45)
+ *                 (slide text still auto-shrinks to fit; these only cap it)
+ */
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------- options
+
+  var opts = (function () {
+    var out = {};
+    var q = window.location.search.replace(/^\?/, '').split('&');
+    for (var i = 0; i < q.length; i++) {
+      if (!q[i]) { continue; }
+      var kv = q[i].split('=');
+      out[decodeURIComponent(kv[0])] = kv.length > 1 ? decodeURIComponent(kv[1]) : '1';
+    }
+    return out;
+  })();
+
+  function num(v, dflt) { var n = parseFloat(v); return isNaN(n) ? dflt : n; }
+  function has(k) { return opts[k] != null && !isNaN(parseFloat(opts[k])); }
+
+  var CUR_MAX = num(opts.curmax, 30) / 100;
+  var NEXT_MAX = num(opts.nextmax, 45) / 100;
+
+  /**
+   * Turn the size options into CSS. Only options that were given (or scale)
+   * produce rules, so stage.css defaults and its portrait rules stay in force
+   * otherwise. Generated in JS because old TV browsers lack CSS variables.
+   */
+  function applySizes() {
+    var s = num(opts.scale, 1), scaled = s !== 1, css = '';
+    function px(v) { return Math.round(v * s) + 'px'; }
+
+    var header = num(opts.header, 56);
+    if (scaled || has('header')) {
+      css += '#header{height:' + px(header) + ';line-height:' + px(header) + '}' +
+        '#main,#sidebar{top:' + px(header) + '}' +
+        '#screen-flag{line-height:' + px(header * 0.54) + ';font-size:' + px(header * 0.32) + '}';
+    }
+    if (scaled || has('header') || has('clocksize')) {
+      css += '#clock{font-size:' + px(num(opts.clocksize, header * 36 / 56)) + '}';
+    }
+    if (scaled || has('header') || has('titlesize')) {
+      css += '#title{font-size:' + px(num(opts.titlesize, header * 26 / 56)) + '}';
+    }
+
+    if (scaled || has('labelsize')) {
+      var lab = num(opts.labelsize, 18), labH = lab * 40 / 18;
+      css += '.label,#sidebar .heading{font-size:' + px(lab) + ';height:' + px(labH) + ';line-height:' + px(labH) + '}' +
+        '.label .tag{font-size:' + px(lab * 15 / 18) + '}' +
+        '.nxt .box{top:' + px(labH) + '}.nxt-item .box{top:12px}' +
+        '#service{top:' + px(labH) + '}';
+    }
+    if (scaled || has('servicesize')) {
+      css += '#service li{font-size:' + px(num(opts.servicesize, 20)) + '}';
+    }
+    if (scaled || has('notessize')) {
+      css += '.notes{font-size:' + px(num(opts.notessize, 22)) + '}';
+    }
+
+    if (opts.service === '0' || (has('sidebar') && num(opts.sidebar, 24) <= 0)) {
+      addClass(document.body, 'no-service');
+    } else if (has('sidebar')) {
+      var w = Math.min(num(opts.sidebar, 24), 80);
+      css += '#main{right:' + w + '%}#sidebar{width:' + w + '%}';
+    }
+
+    if (has('split') || has('notes')) {
+      var split = Math.max(10, Math.min(num(opts.split, 58), 95));
+      var notesPct = Math.max(0, Math.min(num(opts.notes, 20), 60));
+      var curWithNotes = Math.round((100 - notesPct) * split) / 100;
+      css += '.cur{height:' + split + '%}.nxt{top:' + split + '%}' +
+        '.has-notes .cur{height:' + curWithNotes + '%}' +
+        '.has-notes .nxt{top:' + curWithNotes + '%;bottom:' + notesPct + '%}' +
+        '.notes{height:' + notesPct + '%}';
+    }
+
+    if (opts.align === 'left' || opts.align === 'right' || opts.align === 'center') {
+      css += '.box{text-align:' + opts.align + '}';
+    }
+    if (opts.colors === '0') {
+      css += '.fit *{color:inherit !important;-webkit-text-fill-color:inherit !important}';
+    }
+
+    if (!css) { return; }
+    var el = document.createElement('style');
+    el.type = 'text/css';
+    if (el.styleSheet) { el.styleSheet.cssText = css; } else { el.appendChild(document.createTextNode(css)); }
+    document.getElementsByTagName('head')[0].appendChild(el);
+  }
+
+  var POLL_MS = 1000;           // slide poll interval when no websocket
+  var SERVICE_POLL_EVERY = 5;   // poll the service list every Nth slide poll
+  var HEARTBEAT_MS = 30000;     // safety re-fetch while on websocket (TVs drop sockets silently)
+  var WS_FAILS_BEFORE_POLL = 2; // websocket failures before polling kicks in
+  var WS_RETRY_MAX_MS = 30000;
+  var OFFLINE_AFTER_MS = 5000;  // show OFFLINE once OpenLP has been unreachable this long
+  var RELOAD_MS = num(opts.reload, 12) * 3600000;
+  var RELOAD_QUIET_MS = 60000;  // only reload when the slide hasn't changed for this long
+
+  function now() { return new Date().getTime(); }
+
+  var state = {
+    twelve: opts.clock === '12' ? true : (opts.clock === '24' ? false : null),
+    item: null,        // last live-items payload
+    service: null,     // last service/items payload
+    lastRaw: {},       // element id -> last JSON text, to skip no-op swaps
+    httpOk: true,
+    failingSince: 0,   // when HTTP requests started failing (0 = they aren't)
+    wsOpen: false,
+    polling: false,
+    screen: '',        // BLANK / THEME / DESKTOP from the websocket state
+    skew: 0,           // ms to add to the local clock (from OpenLP's Date header)
+    lastChange: now(),
+    bootedAt: now()
+  };
+
+  // ---------------------------------------------------------------- helpers
+
+  function $(id) { return document.getElementById(id); }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function setText(id, text) {
+    var el = $(id);
+    if (!el) { return; }
+    if ('textContent' in el) { el.textContent = text; } else { el.innerText = text; }
+  }
+
+  function setHtml(id, html) {
+    var el = $(id);
+    if (el && el.innerHTML !== html) { el.innerHTML = html; }
+  }
+
+  function hasClass(el, c) { return (' ' + el.className + ' ').indexOf(' ' + c + ' ') > -1; }
+  function addClass(el, c) { if (!hasClass(el, c)) { el.className = (el.className + ' ' + c).replace(/^\s+/, ''); } }
+
+  function parse(text) {
+    try { return JSON.parse(text); } catch (e) { return null; }
+  }
+
+  /** Add a unique query param so TV/IE browsers can't serve a cached GET. */
+  function bust(url) {
+    return url + (url.indexOf('?') > -1 ? '&' : '?') + '_=' + now();
+  }
+
+  /**
+   * Signage players on a church LAN often have no internet, hence no NTP, so
+   * their clock drifts. OpenLP's HTTP Date header is the PC's clock; use it
+   * when the two disagree by more than a minute and a half.
+   */
+  function noteServerTime(xhr) {
+    var h = xhr && xhr.getResponseHeader && xhr.getResponseHeader('Date');
+    if (!h) { return; }
+    var t = new Date(h).getTime();
+    if (isNaN(t)) { return; }
+    var diff = t - now();
+    state.skew = Math.abs(diff) > 90000 ? diff : 0;
+  }
+
+  function noteHttp(ok) {
+    if (ok) {
+      state.httpOk = true;
+      state.failingSince = 0;
+    } else {
+      state.httpOk = false;
+      if (!state.failingSince) { state.failingSince = now(); }
+    }
+    updateConn();
+  }
+
+  function get(url, ok, fail) {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', bust(url), true);
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) { return; }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        noteServerTime(xhr);
+        ok(xhr.responseText);
+      } else if (fail) {
+        fail(xhr.status);
+      }
+    };
+    try { xhr.send(null); } catch (e) { if (fail) { fail(0); } }
+  }
+
+  // --------------------------------------------------------------- rendering
+
+  function slideBody(slide) {
+    if (opts.plain === '1' || !slide.html) {
+      return esc(slide.text || slide.title || '').replace(/\r?\n/g, '<br>');
+    }
+    return slide.html; // OpenLP's rendered lyrics (formatting tags, <br>)
+  }
+
+  function slideLabel(slide) {
+    // Text slides carry verse tags like "V1"/"C1"; others carry a slide number.
+    return slide && slide.tag != null ? String(slide.tag) : '';
+  }
+
+  var VERSE_ORDER_MAX = 14; // chips shown before the strip windows around the live one
+
+  /**
+   * Verse order chips for the header, like OpenLP 2.x: one chip per run of
+   * slides sharing a tag (a verse split over two slides is one "V1"; a chorus
+   * sung three times is three "C1"s), with the live slide's chip highlighted.
+   * Long items (e.g. 40-slide presentations) show a window around the live one.
+   */
+  function verseOrderHtml(slides, idx) {
+    var groups = [], active = 0, i, label;
+    for (i = 0; i < slides.length; i++) {
+      label = slideLabel(slides[i]);
+      if (i === 0 || label !== slideLabel(slides[i - 1])) { groups.push(label); }
+      if (i === idx) { active = groups.length - 1; }
+    }
+    var start = 0, end = groups.length;
+    if (end > VERSE_ORDER_MAX) {
+      start = Math.max(0, Math.min(active - 4, groups.length - VERSE_ORDER_MAX));
+      end = start + VERSE_ORDER_MAX;
+    }
+    var h = start > 0 ? '<span class="vo more">&hellip;</span>' : '';
+    for (i = start; i < end; i++) {
+      h += '<span class="vo' + (i === active ? ' active' : '') + '">' + esc(groups[i]) + '</span>';
+    }
+    return h + (end < groups.length ? '<span class="vo more">&hellip;</span>' : '');
+  }
+
+  /**
+   * What follows the live item, shown under its last slide the way OpenLP 2.x
+   * stage views did: "Next: <title>", "End of service", or '' when the live
+   * item isn't in the service (e.g. sent live straight from the library).
+   */
+  function nextItemHint() {
+    var list = state.service, item = state.item;
+    if (!list || !list.length || !item) { return ''; }
+    for (var i = 0; i < list.length; i++) {
+      if ((item.id && list[i].id === item.id) || (!item.id && list[i].selected)) {
+        return list[i + 1] ? 'Next: ' + list[i + 1].title : 'End of service';
+      }
+    }
+    return '';
+  }
+
+  function renderSlides(data) {
+    var prevId = state.item && state.item.id;
+    state.item = data;
+    if ((data && data.id) !== prevId) {
+      // Live item changed: the sidebar highlight is stale, refresh it now.
+      window.setTimeout(function () { refresh('service'); }, 0);
+    }
+    var slides = data && data.slides;
+    if (!slides || !slides.length) {
+      setText('item-title', '');
+      setHtml('verse-order', '');
+      return '<div class="empty">Nothing is live</div>';
+    }
+
+    var idx = 0;
+    for (var i = 0; i < slides.length; i++) {
+      if (slides[i].selected) { idx = i; break; }
+    }
+    var cur = slides[idx];
+    var nxt = slides[idx + 1];
+
+    setText('item-title', data.title || '');
+    setHtml('verse-order', verseOrderHtml(slides, idx));
+
+    var notes = opts.notes !== '0' && cur.slide_notes ? cur.slide_notes : '';
+    var h = '<div class="layout' + (notes ? ' has-notes' : '') + '">';
+
+    // current slide
+    h += '<div class="cur">';
+    if (cur.img) {
+      h += '<div class="box img-box"><img src="' + esc(cur.img) + '" alt=""></div>';
+    } else {
+      h += '<div class="box" data-max="' + CUR_MAX + '"><div class="fit">' + slideBody(cur) + '</div></div>';
+    }
+    h += '</div>';
+
+    if (nxt) {
+      // next slide, with a small label + verse tag above it
+      h += '<div class="nxt"><div class="label">Next<span class="tag">' + esc(slideLabel(nxt)) + '</span></div>' +
+        '<div class="box" data-max="' + NEXT_MAX + '"><div class="fit">' +
+        (nxt.img && !nxt.text ? esc(nxt.title || '') : slideBody(nxt)) +
+        '</div></div></div>';
+    } else {
+      // last slide of the item: "Next: <title>" fills the space below, no label
+      h += '<div class="nxt nxt-item"><div class="box" data-max="' + NEXT_MAX + '"><div class="fit">' +
+        '<span id="next-item-hint" class="next-item">' + esc(nextItemHint()) + '</span>' +
+        '</div></div></div>';
+    }
+
+    if (notes) {
+      h += '<div class="notes">' + esc(notes).replace(/\r?\n/g, '<br>') + '</div>';
+    }
+    return h + '</div>';
+  }
+
+  function renderService(list) {
+    state.service = list;
+    if (!list || !list.length) { return '<li class="done">No service loaded</li>'; }
+    // OpenLP's own "selected" flag is authoritative; matching the live item id
+    // is only a fallback (that id may be from a live-items reply older than this list).
+    var curIdx = -1, i;
+    var liveId = state.item && state.item.id;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].selected) { curIdx = i; break; }
+    }
+    for (i = 0; curIdx < 0 && liveId && i < list.length; i++) {
+      if (list[i].id === liveId) { curIdx = i; }
+    }
+    var h = '';
+    for (i = 0; i < list.length; i++) {
+      var cls = i === curIdx ? 'current' : (curIdx > -1 && i < curIdx ? 'done' : (i === curIdx + 1 && curIdx > -1 ? 'upnext' : ''));
+      h += '<li' + (cls ? ' class="' + cls + '"' : '') + '><span class="num">' + (i + 1) + '</span>' +
+        esc(list[i].title) + '</li>';
+    }
+    return h;
+  }
+
+  // ------------------------------------------------------- post-render work
+
+  /** Shrink/grow text so it fills its box without overflowing, then centre it. */
+  function fitBox(box) {
+    var inner = box.firstChild;
+    if (!inner || inner.nodeType !== 1 || !hasClass(inner, 'fit')) { return; }
+    var H = box.clientHeight, W = box.clientWidth;
+    if (!H || !W) { return; }
+    var maxFrac = parseFloat(box.getAttribute('data-max')) || 0.3;
+    var lo = 10, hi = Math.max(lo, Math.floor(H * maxFrac));
+    inner.style.marginTop = '0px';
+    // binary search for the largest size that fits (~8 layouts; cheap on a Pi)
+    while (hi - lo > 1) {
+      var mid = Math.floor((lo + hi) / 2);
+      inner.style.fontSize = mid + 'px';
+      if (inner.offsetHeight <= H && inner.scrollWidth <= W) { lo = mid; } else { hi = mid; }
+    }
+    inner.style.fontSize = hi + 'px';
+    if (!(inner.offsetHeight <= H && inner.scrollWidth <= W)) { inner.style.fontSize = lo + 'px'; }
+    inner.style.marginTop = Math.max(0, Math.floor((H - inner.offsetHeight) / 2)) + 'px';
+  }
+
+  /**
+   * OpenLP formatting tags put colours inline (e.g. {b} is
+   * -webkit-text-fill-color:black). The stage is black, so lift any colour too
+   * dark to read: near-black falls back to the stage colour, other dark ones
+   * (blue, purple) are mixed with white so the "this part is blue" meaning stays.
+   */
+  var COLOR_PROPS = [['color', 'color'], ['webkitTextFillColor', '-webkit-text-fill-color']];
+
+  function parseRgb(s) {
+    var m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)/.exec(s || '');
+    return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null;
+  }
+
+  function luminance(c) {
+    function ch(v) { v = v / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+    return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]);
+  }
+
+  function liftDarkText(root) {
+    if (opts.colors === '0' || !window.getComputedStyle) { return; }
+    var els = root.getElementsByTagName('*');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!el.getAttribute('style') && !el.getAttribute('color')) { continue; }
+      try {
+        var cs = window.getComputedStyle(el, null);
+        for (var p = 0; p < COLOR_PROPS.length; p++) {
+          var c = parseRgb(cs.getPropertyValue(COLOR_PROPS[p][1]));
+          if (!c || c[3] === 0) { continue; }
+          var L = luminance(c);
+          if (L < 0.02) {
+            el.style[COLOR_PROPS[p][0]] = 'inherit';
+          } else if (L < 0.2) {
+            el.style[COLOR_PROPS[p][0]] = 'rgb(' + Math.round((c[0] + 255) / 2) + ',' +
+              Math.round((c[1] + 255) / 2) + ',' + Math.round((c[2] + 255) / 2) + ')';
+          }
+        }
+      } catch (e) { /* leave it as OpenLP sent it */ }
+    }
+  }
+
+  function fitAll() {
+    var root = $('slides');
+    if (!root) { return; }
+    var divs = root.getElementsByTagName('div');
+    for (var i = 0; i < divs.length; i++) {
+      if (hasClass(divs[i], 'box')) { fitBox(divs[i]); }
+    }
+  }
+
+  function updateNextItemHint() {
+    var el = $('next-item-hint');
+    if (!el) { return; }
+    var t = nextItemHint();
+    if ((el.textContent || el.innerText) !== t) {
+      setText('next-item-hint', t);
+      fitAll();
+    }
+  }
+
+  function scrollServiceToCurrent() {
+    var ol = $('service');
+    if (!ol) { return; }
+    var lis = ol.getElementsByTagName('li');
+    for (var i = 0; i < lis.length; i++) {
+      if (hasClass(lis[i], 'current')) {
+        ol.scrollTop = Math.max(0, lis[i].offsetTop - Math.floor(ol.clientHeight / 4));
+        return;
+      }
+    }
+  }
+
+  function afterRender(el) {
+    if (el.id === 'slides') { state.lastChange = now(); liftDarkText(el); fitAll(); }
+    if (el.id === 'service') { scrollServiceToCurrent(); updateNextItemHint(); }
+  }
+
+  var RENDERERS = { slides: renderSlides, service: renderService };
+
+  // ------------------------------------------------------- htmx integration
+
+  var hasHtmx = !!(window.htmx && window.htmx.defineExtension);
+
+  if (hasHtmx) {
+    htmx.defineExtension('openlp-slides', {
+      transformResponse: function (text) { return renderSlides(parse(text)); }
+    });
+    htmx.defineExtension('openlp-service', {
+      transformResponse: function (text) { return renderService(parse(text)); }
+    });
+
+    // Cache-buster on every GET (htmx appends GET parameters to the URL).
+    document.body.addEventListener('htmx:configRequest', function (evt) {
+      if (evt.target && RENDERERS[evt.target.id]) { evt.detail.parameters._ = now(); }
+    });
+    // Skip the swap entirely when OpenLP sent back exactly what we already show
+    // (keeps polling flicker-free and cheap).
+    document.body.addEventListener('htmx:beforeSwap', function (evt) {
+      var el = evt.target, raw = evt.detail.xhr && evt.detail.xhr.responseText;
+      if (!el || !RENDERERS[el.id] || evt.detail.isError) { return; }
+      if (state.lastRaw[el.id] === raw) { evt.detail.shouldSwap = false; }
+      state.lastRaw[el.id] = raw;
+    });
+    document.body.addEventListener('htmx:afterSettle', function (evt) {
+      if (evt.target && RENDERERS[evt.target.id]) { afterRender(evt.target); }
+    });
+    document.body.addEventListener('htmx:afterRequest', function (evt) {
+      if (evt.target && RENDERERS[evt.target.id]) {
+        if (evt.detail.successful) { noteServerTime(evt.detail.xhr); }
+        noteHttp(!!evt.detail.successful);
+      }
+    });
+  }
+
+  /** XHR path used where htmx isn't loaded; mirrors what htmx would do. */
+  var inflight = {}, pending = {};
+  function manualLoad(el) {
+    var id = el.id;
+    if (inflight[id]) { pending[id] = true; return; }
+    inflight[id] = true;
+    var done = function () {
+      inflight[id] = false;
+      if (pending[id]) { pending[id] = false; manualLoad(el); }
+    };
+    get(el.getAttribute('hx-get'), function (raw) {
+      noteHttp(true);
+      if (state.lastRaw[id] !== raw) {
+        state.lastRaw[id] = raw;
+        el.innerHTML = RENDERERS[id](parse(raw));
+        afterRender(el);
+      }
+      done();
+    }, function () {
+      noteHttp(false);
+      done();
+    });
+  }
+
+  function refresh(id) {
+    var el = $(id);
+    if (!el) { return; }
+    if (hasHtmx) { htmx.trigger(el, 'stage:refresh'); } else { manualLoad(el); }
+  }
+
+  function refreshAll() { refresh('slides'); refresh('service'); }
+
+  // ------------------------------------------------------ live updates
+
+  function updateConn() {
+    var el = $('conn');
+    if (el) {
+      if (!state.httpOk) {
+        el.className = 'conn-off'; el.title = 'Cannot reach OpenLP';
+      } else if (state.wsOpen) {
+        el.className = 'conn-ws'; el.title = 'Live (websocket)';
+      } else if (state.polling) {
+        el.className = 'conn-poll'; el.title = 'Live (polling)';
+      } else {
+        el.className = 'conn-off'; el.title = 'Connecting';
+      }
+    }
+    // A small dot is easy to miss across a stage; say it in words.
+    var offline = state.failingSince && now() - state.failingSince >= OFFLINE_AFTER_MS;
+    setText('screen-flag', offline ? 'OFFLINE' : state.screen);
+  }
+
+  function applyState(s) {
+    if (!s) { return; }
+    if (opts.clock == null) { state.twelve = !!s.twelve; }
+    state.screen = s.blank ? 'BLANK' : (s.theme ? 'THEME' : (s.display ? 'DESKTOP' : ''));
+    updateConn();
+    tick();
+  }
+
+  var pollTimer = null, pollCount = 0;
+  function startPolling() {
+    if (pollTimer) { return; }
+    state.polling = true; updateConn();
+    pollTimer = window.setInterval(function () {
+      pollCount++;
+      refresh('slides');
+      if (pollCount % SERVICE_POLL_EVERY === 0) { refresh('service'); }
+    }, POLL_MS);
+  }
+  function stopPolling() {
+    if (pollTimer) { window.clearInterval(pollTimer); pollTimer = null; }
+    state.polling = false; updateConn();
+  }
+
+  var wsPort = 4317, wsFails = 0, wsRetryMs = 1000;
+
+  /** UTF-8 bytes -> string without TextDecoder (missing on old TV browsers). */
+  function utf8(buf) {
+    var bytes = new Uint8Array(buf), s = '', CHUNK = 8192;
+    for (var i = 0; i < bytes.length; i += CHUNK) {
+      var part = bytes.subarray(i, i + CHUNK);
+      try {
+        s += String.fromCharCode.apply(null, part);
+      } catch (e) { // very old engines refuse typed arrays in apply()
+        for (var j = 0; j < part.length; j++) { s += String.fromCharCode(part[j]); }
+      }
+    }
+    try { return decodeURIComponent(escape(s)); } catch (e) { return s; }
+  }
+
+  /** OpenLP sends its JSON as a binary frame. cb(text) or cb(null) if unreadable. */
+  function readWsData(data, cb) {
+    if (typeof data === 'string') { cb(data); return; }
+    if (window.ArrayBuffer && data instanceof ArrayBuffer) { cb(utf8(data)); return; }
+    if (window.FileReader && window.Blob && data instanceof Blob) {
+      var r = new FileReader();
+      r.onload = function () { cb(r.result); };
+      r.onerror = function () { cb(null); };
+      r.readAsText(data);
+      return;
+    }
+    cb(null);
+  }
+
+  function connectWs() {
+    var ws, opened = false;
+    try {
+      var scheme = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+      ws = new WebSocket(scheme + window.location.hostname + ':' + wsPort);
+      try { ws.binaryType = 'arraybuffer'; } catch (e) { /* keep Blob */ }
+    } catch (e) {
+      startPolling();
+      return;
+    }
+    ws.onopen = function () {
+      opened = true;
+      wsFails = 0; wsRetryMs = 1000;
+      state.wsOpen = true;
+      stopPolling();
+      refreshAll(); // catch up on anything missed while disconnected
+    };
+    ws.onmessage = function (evt) {
+      readWsData(evt.data, function (text) {
+        var msg = text && parse(text);
+        if (msg) { applyState(msg.results || msg); }
+        refreshAll(); // even if unreadable, a message means something changed
+      });
+    };
+    ws.onclose = function () {
+      state.wsOpen = false;
+      if (opened) { refreshAll(); } // probe HTTP now: keeps content fresh, or flags OFFLINE quickly
+      if (!opened) { wsFails++; }
+      if (wsFails >= WS_FAILS_BEFORE_POLL) { startPolling(); }
+      updateConn();
+      window.setTimeout(connectWs, wsRetryMs);
+      wsRetryMs = Math.min(wsRetryMs * 2, WS_RETRY_MAX_MS);
+    };
+    ws.onerror = function () { /* onclose follows and handles retry */ };
+  }
+
+  function startLive() {
+    if (opts.poll === '1' || !window.WebSocket) { startPolling(); return; }
+    get('/api/v2/core/system', function (raw) {
+      var sys = parse(raw);
+      if (sys && sys.websocket_port) { wsPort = sys.websocket_port; }
+      connectWs();
+    }, function () {
+      connectWs(); // try the default port anyway
+    });
+  }
+
+  // ------------------------------------------------------ unattended running
+
+  /**
+   * Long-running TV/Pi browsers leak memory (every slide image is a data URI).
+   * Reload every RELOAD_MS, but only between slides and only if OpenLP answers,
+   * so the screen is never swapped for a browser error page.
+   */
+  function maybeReload() {
+    if (!(RELOAD_MS > 0)) { return; }
+    var t = now();
+    if (t - state.bootedAt < RELOAD_MS || t - state.lastChange < RELOAD_QUIET_MS) { return; }
+    get(window.location.pathname, function () { window.location.reload(); });
+  }
+
+  function onWake() {
+    // TVs and players resuming from standby: don't wait for the next push.
+    if (!document.hidden) { refreshAll(); fitAll(); }
+  }
+
+  // ------------------------------------------------------------------- clock
+
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+
+  function tick() {
+    var d = new Date(now() + state.skew), h = d.getHours(), m = pad(d.getMinutes()), t;
+    if (state.twelve) {
+      t = ((h % 12) || 12) + ':' + m + (h < 12 ? ' am' : ' pm');
+    } else {
+      t = pad(h) + ':' + m;
+    }
+    setText('clock', t);
+  }
+
+  // -------------------------------------------------------------------- boot
+
+  function boot() {
+    applySizes();
+    var safe = num(opts.safe, 0), frame = $('frame');
+    if (safe > 0 && frame) {
+      frame.style.top = frame.style.bottom = frame.style.left = frame.style.right = safe + '%';
+    }
+
+    tick();
+    window.setInterval(function () { tick(); updateConn(); }, 1000);
+
+    // Safety net: OpenLP's websocket is silent when idle, so a socket a TV
+    // dropped without closing looks healthy. Re-fetch now and then (no redraw
+    // if nothing changed).
+    window.setInterval(function () { if (state.wsOpen) { refreshAll(); } }, HEARTBEAT_MS);
+    window.setInterval(maybeReload, 30000);
+
+    if (document.addEventListener) {
+      document.addEventListener('visibilitychange', onWake, false);
+      window.addEventListener('pageshow', onWake, false);
+    }
+
+    var resizeTimer = null;
+    window.onresize = function () {
+      if (resizeTimer) { window.clearTimeout(resizeTimer); }
+      resizeTimer = window.setTimeout(fitAll, 150);
+    };
+
+    if (!hasHtmx) { refreshAll(); } // htmx's own "load" trigger covers the normal path
+    startLive();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();

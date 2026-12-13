@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"defaultSettleDelay":0,"historyEnabled":false,"refreshOnHistoryMiss":false,"allowEval":false,"includeIndicatorStyles":false}'>
+<title>Stage</title>
+<!-- ?v= busts the aggressive caches on TV/signage browsers after you update the files -->
+<link rel="stylesheet" href="stage.css?v=2">
+</head>
+<body>
+
+<div id="frame">
+  <div id="header">
+    <div id="clock">--:--</div>
+    <div id="status">
+      <span id="screen-flag"></span>
+      <span id="conn" class="conn-off" title="Connecting"></span>
+    </div>
+    <!-- item title, then its verse order (V1 C1 V2 C1 ...) with the live slide's tag highlighted -->
+    <div id="title"><span id="item-title"></span><span id="verse-order"></span></div>
+  </div>
+
+  <div id="main">
+    <!-- Live item: re-fetched whenever stage.js fires "stage:refresh" (websocket push or poll). -->
+    <div id="slides"
+         hx-get="/api/v2/controller/live-items"
+         hx-trigger="load, stage:refresh"
+         hx-sync="this:queue last"
+         hx-swap="innerHTML"
+         hx-ext="openlp-slides">
+      <div class="empty">Connecting to OpenLP&hellip;</div>
+    </div>
+  </div>
+
+  <div id="sidebar">
+    <div class="heading">Service</div>
+    <ol id="service"
+        hx-get="/api/v2/service/items"
+        hx-trigger="load, stage:refresh"
+        hx-sync="this:queue last"
+        hx-swap="innerHTML"
+        hx-ext="openlp-service"></ol>
+  </div>
+</div>
+
+<script>
+/* Load htmx only where it can work. htmx 1.9 parses responses with
+   DOMParser("text/html"), which old smart-TV browsers lack. Without htmx,
+   stage.js draws the same screen with plain XMLHttpRequest.
+   ?htmx=0 / ?htmx=1 overrides the check. */
+(function () {
+  var ok = false, force = /[?&]htmx=([01])/.exec(window.location.search);
+  try {
+    var d = new DOMParser().parseFromString('<p>x</p>', 'text/html');
+    ok = !!(d && d.body && d.body.firstChild && document.querySelectorAll && window.JSON);
+  } catch (e) { ok = false; }
+  if (force) { ok = force[1] === '1'; }
+  if (ok) { document.write('<script src="htmx.min.js?v=1.9.12"><\/script>'); }
+})();
+</script>
+<script src="stage.js?v=2"></script>
+</body>
+</html>
