@@ -111,6 +111,7 @@ Common ones:
 |---|---|---|
 | `clock=12\|24` | OpenLP's setting | clock format |
 | `align=left\|center\|right` | `center` | slide text alignment |
+| `valign=top\|middle` | `top` | slide text at the top of its area, or centred vertically |
 | `plain=1` | off | plain lyrics, without OpenLP's formatting HTML |
 | `colors=0` | on | drop formatting-tag colours. By default they're kept, but colours too dark for a black stage (`{b}` black, `{bl}` blue, `{pp}` purple) are lightened |
 | `poll=1` | off | never use the websocket, always poll |

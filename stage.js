@@ -20,6 +20,7 @@
  *                 By default they're kept, but too-dark ones ({b} black, {bl} blue,
  *                 {pp} purple) are lightened so they can't vanish on the black stage.
  *   align=left|center|right   text alignment of the slide areas (center)
+ *   valign=top|middle  vertical position of slide text in its area (top)
  *   poll=1        never use the websocket, always poll
  *   reload=H      reload the page every H hours to shed memory on long-running
  *                 players (default 12, 0 = never). Waits for a quiet moment and
@@ -75,6 +76,7 @@
   function has(k) { return opts[k] != null && !isNaN(parseFloat(opts[k])); }
 
   var FIT_GROW = opts.fit === '1';
+  var VALIGN_MIDDLE = opts.valign === 'middle';
   var FIT_MAX = { cur: num(opts.curmax, 30) / 100, next: num(opts.nextmax, 45) / 100 };
 
   /** Fixed slide text sizes in px: given in the URL, or a share of the screen height. */
@@ -389,7 +391,8 @@
   // ------------------------------------------------------- post-render work
 
   /**
-   * Size a slide's text, then centre it vertically. By default every slide gets
+   * Size a slide's text; it sits at the top of its area (valign=middle centres
+   * it vertically instead). By default every slide gets
    * the same fixed size:
    *  - current slide: one too long to fit is shrunk just enough, so the lyrics
    *    being sung are never cut off;
@@ -407,7 +410,7 @@
     inner.style.marginTop = '0px';
     if (!FIT_GROW && role === 'next') {
       inner.style.fontSize = Math.max(lo, textSize(role)) + 'px';
-      inner.style.marginTop = Math.max(0, Math.floor((H - inner.offsetHeight) / 2)) + 'px';
+      inner.style.marginTop = (VALIGN_MIDDLE ? Math.max(0, Math.floor((H - inner.offsetHeight) / 2)) + 'px' : '0px');
       return;
     }
     if (FIT_GROW) {
@@ -425,7 +428,7 @@
     }
     inner.style.fontSize = hi + 'px';
     if (!(inner.offsetHeight <= H && inner.scrollWidth <= W)) { inner.style.fontSize = lo + 'px'; }
-    inner.style.marginTop = Math.max(0, Math.floor((H - inner.offsetHeight) / 2)) + 'px';
+    inner.style.marginTop = (VALIGN_MIDDLE ? Math.max(0, Math.floor((H - inner.offsetHeight) / 2)) + 'px' : '0px');
   }
 
   /**
@@ -481,7 +484,7 @@
 
   // ------------------------------------------------------------------ debug
 
-  var VERSION = '6';
+  var VERSION = '7';
 
   /** ?debug=1: what the page actually received and is doing, for troubleshooting on a TV. */
   function updateDebug() {
