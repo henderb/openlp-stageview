@@ -43,9 +43,9 @@
  *   notessize=PX  notes text (22)
  *   cursize=PX    current-slide text size (6.5% of screen height, e.g. 70px at 1080p)
  *   nextsize=PX   next-slide and "Next:" text size (5.5% of screen height, e.g. 59px at 1080p)
- *                 Every slide uses the same size. A slide too long to fit at that
- *                 size shrinks just enough to fit (never grows) rather than being
- *                 cut off.
+ *                 Every slide uses the same size. A current slide too long to fit
+ *                 shrinks just enough (never grows) rather than being cut off; a
+ *                 next slide too long to fit keeps its size and runs off the bottom.
  *   fit=1         old behaviour: grow/shrink each slide to fill its area, capped by
  *   curmax=N      largest current-slide text, as % of its area's height (30)
  *   nextmax=N     largest next-slide text, as % of its area's height (45)
@@ -386,9 +386,12 @@
 
   /**
    * Size a slide's text, then centre it vertically. By default every slide gets
-   * the same fixed size; only one that would overflow its area at that size is
-   * shrunk, just enough to fit, so lyrics are never cut off. With fit=1 the text
-   * instead grows/shrinks to fill the area.
+   * the same fixed size:
+   *  - current slide: one too long to fit is shrunk just enough, so the lyrics
+   *    being sung are never cut off;
+   *  - next slide: never shrunk. If it's too long it starts at the top and runs
+   *    off the bottom; the first lines are what matter for a late slide change.
+   * With fit=1 both instead grow/shrink to fill their area.
    */
   function fitBox(box) {
     var inner = box.firstChild;
@@ -398,6 +401,11 @@
     var role = box.getAttribute('data-size') === 'cur' ? 'cur' : 'next';
     var lo = 10, hi;
     inner.style.marginTop = '0px';
+    if (!FIT_GROW && role === 'next') {
+      inner.style.fontSize = Math.max(lo, textSize(role)) + 'px';
+      inner.style.marginTop = Math.max(0, Math.floor((H - inner.offsetHeight) / 2)) + 'px';
+      return;
+    }
     if (FIT_GROW) {
       hi = Math.max(lo, Math.floor(H * FIT_MAX[role]));
     } else {
@@ -469,7 +477,7 @@
 
   // ------------------------------------------------------------------ debug
 
-  var VERSION = '4';
+  var VERSION = '5';
 
   /** ?debug=1: what the page actually received and is doing, for troubleshooting on a TV. */
   function updateDebug() {
@@ -489,6 +497,9 @@
       var target = FIT_GROW ? 'fill' : textSize(role) + 'px';
       if (!f) { return target + ' (no text slide showing)'; }
       var actual = f.style.fontSize;
+      if (!FIT_GROW && role === 'next' && f.parentNode && f.offsetHeight > f.parentNode.clientHeight) {
+        return target + ', runs off the bottom';
+      }
       return target + (FIT_GROW || actual === target ? '' : ', shrunk to ' + actual + ' to fit');
     };
     var cur = state.item && state.item.slides;

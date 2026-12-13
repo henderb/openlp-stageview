@@ -15,8 +15,9 @@ It shows:
 
 - **Current slide:** the same text size on every slide (adjustable). A slide too
   long to fit shrinks just enough, rather than being cut off
-- **Next slide:** kept large so it's readable if the slide change is late. On the
-  last slide of an item it shows **Next: _title of the next service item_**
+- **Next slide:** kept large so it's readable if the slide change is late. It
+  never shrinks; a long one runs off the bottom of the screen. On the last slide
+  of an item it shows **Next: _title of the next service item_**
 - **Verse order** in the header (V1 C1 V2 C1 …) with the live slide highlighted
 - **Service order** sidebar, a clock and BLANK / THEME / DESKTOP / OFFLINE badges
 - **Presentations:** slide notes, and slide images when OpenLP's thumbnails
@@ -134,8 +135,10 @@ Common ones:
 | `fit=1` | off | old behaviour: grow/shrink each slide to fill its area instead of a fixed size |
 | `curmax` / `nextmax` | `30` / `45` % | with `fit=1` only: largest text, as % of its area's height |
 
-A slide too long to fit at `cursize`/`nextsize` shrinks just enough to fit, so
-lyrics are never cut off. Every other slide stays at exactly the size you set.
+A **current** slide too long to fit at `cursize` shrinks just enough to fit, so
+the lyrics being sung are never cut off. A **next** slide always stays at
+`nextsize`: if it's too long, it runs off the bottom of the screen. Every other
+slide stays at exactly the size you set.
 
 **Sizes not changing?** Add `&debug=1` and check the yellow readout.
 
@@ -143,8 +146,8 @@ lyrics are never cut off. Every other slide stays at exactly the size you set.
   `/` and are joined with `&`.
 - **It says "live item is images":** text sizes don't apply to picture slides.
   Put a song live to test.
-- **It says "shrunk to … to fit":** that slide is too long for the size you
-  asked for.
+- **It says "shrunk to … to fit":** that current slide is too long for the size
+  you asked for. ("runs off the bottom" means the same for a next slide.)
 - **There's no readout at all:** the old `stage.js` is still in the folder.
 
 ## Running unattended
