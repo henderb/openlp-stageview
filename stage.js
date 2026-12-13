@@ -25,6 +25,9 @@
  *                 players (default 12, 0 = never). Waits for a quiet moment and
  *                 only reloads if OpenLP is reachable.
  *   htmx=0|1      force the plain-XHR path / force htmx (see stage.html)
+ *   watch=S       check every S seconds whether stage.html/.js/.css changed on the
+ *                 OpenLP computer, and reload when they have (default 15, 0 = off).
+ *                 So copying in new files updates every display by itself.
  *   debug=1       show a small readout: version, the options the page actually
  *                 received, the text sizes in use, and the connection mode
  *
@@ -157,6 +160,7 @@
   var OFFLINE_AFTER_MS = 5000;  // show OFFLINE once OpenLP has been unreachable this long
   var RELOAD_MS = num(opts.reload, 12) * 3600000;
   var RELOAD_QUIET_MS = 60000;  // only reload when the slide hasn't changed for this long
+  var WATCH_MS = num(opts.watch, 15) * 1000; // how often to check for updated stage files
 
   function now() { return new Date().getTime(); }
 
@@ -477,7 +481,7 @@
 
   // ------------------------------------------------------------------ debug
 
-  var VERSION = '5';
+  var VERSION = '6';
 
   /** ?debug=1: what the page actually received and is doing, for troubleshooting on a TV. */
   function updateDebug() {
@@ -739,7 +743,58 @@
     if (!(RELOAD_MS > 0)) { return; }
     var t = now();
     if (t - state.bootedAt < RELOAD_MS || t - state.lastChange < RELOAD_QUIET_MS) { return; }
-    get(window.location.pathname, function () { window.location.reload(); });
+    get(window.location.pathname, freshReload);
+  }
+
+  /**
+   * Reload with a throwaway _r= parameter so even TV browsers that ignore
+   * cache headers fetch stage.html again (stage.html then loads stage.js/.css
+   * with their own cache-busters).
+   */
+  function freshReload() {
+    var s = window.location.search.replace(/([?&])_r=\d*&?/, '$1').replace(/[?&]$/, '');
+    window.location.replace(window.location.pathname + (s ? s + '&' : '?') + '_r=' + now());
+  }
+
+  /**
+   * Watch the stage files on the OpenLP computer: when someone copies in a new
+   * version, every display reloads itself. Each file's text is hashed; a change
+   * must look the same on two checks a few seconds apart before reloading, so a
+   * copy still in progress can't trigger a reload into half-written files.
+   */
+  var WATCH_FILES = ['stage.html', 'stage.js', 'stage.css'];
+  var loadedSig = null, pendingSig = null;
+
+  function hashText(s) {
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) | 0; }
+    return s.length + ':' + h;
+  }
+
+  function filesSignature(cb) {
+    var base = window.location.pathname.replace(/[^\/]*$/, '');
+    var sigs = [], left = WATCH_FILES.length, failed = false;
+    function one(i) {
+      get(base + WATCH_FILES[i], function (text) {
+        sigs[i] = hashText(text);
+        if (--left === 0) { cb(failed ? null : sigs.join('|')); }
+      }, function () {
+        failed = true;
+        if (--left === 0) { cb(null); }
+      });
+    }
+    for (var i = 0; i < WATCH_FILES.length; i++) { one(i); }
+  }
+
+  function watchFiles() {
+    filesSignature(function (sig) {
+      if (!sig) { return; }                                 // OpenLP unreachable: try next time
+      if (loadedSig === null) { loadedSig = sig; return; }  // first look = what we're running
+      if (sig === loadedSig) { pendingSig = null; return; }
+      if (sig === pendingSig) { freshReload(); return; }    // changed, and settled
+      pendingSig = sig;
+      window.setTimeout(watchFiles, 3000);                  // confirm shortly
+    });
   }
 
   function onWake() {
@@ -778,6 +833,10 @@
     // if nothing changed).
     window.setInterval(function () { if (state.wsOpen) { refreshAll(); } }, HEARTBEAT_MS);
     window.setInterval(maybeReload, 30000);
+    if (WATCH_MS > 0) {
+      watchFiles();
+      window.setInterval(watchFiles, WATCH_MS);
+    }
 
     if (document.addEventListener) {
       document.addEventListener('visibilitychange', onWake, false);

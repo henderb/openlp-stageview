@@ -83,8 +83,12 @@ For `/stage/htmx-stage/`, OpenLP opens exactly
 `stages/` or nested one folder too deep (e.g. `stages/htmx-stage/htmx-stage/`),
 it can't find them.
 
-After you update the files, bump the `?v=` number on `stage.css` / `stage.js`
-in `stage.html`, so TV browsers don't keep showing cached copies.
+### Updating
+
+Copy the new files over the old ones in `stages/htmx-stage/`. That's all.
+Every open stage display checks the files every 15 seconds and reloads itself
+when they change, so you don't need to touch the Pi or TV. (Displays still
+running a version older than this need one manual reload to pick it up.)
 
 ## URL options
 
@@ -110,6 +114,7 @@ Common ones:
 | `plain=1` | off | plain lyrics, without OpenLP's formatting HTML |
 | `colors=0` | on | drop formatting-tag colours. By default they're kept, but colours too dark for a black stage (`{b}` black, `{bl}` blue, `{pp}` purple) are lightened |
 | `poll=1` | off | never use the websocket, always poll |
+| `watch=S` | `15` | check every S seconds for updated stage files on the OpenLP computer and reload when they change. `0` = off |
 | `reload=H` | `12` | reload every H hours to free memory on long-running players. It waits until the slide hasn't changed for a minute and only reloads if OpenLP answers. `0` = never |
 | `htmx=0\|1` | auto | force the plain-XHR path / force htmx |
 | `debug=1` | off | yellow readout at the bottom: version, the options the page actually received, and the text sizes in use |

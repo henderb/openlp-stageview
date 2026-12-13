@@ -6,8 +6,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"defaultSettleDelay":0,"historyEnabled":false,"refreshOnHistoryMiss":false,"allowEval":false,"includeIndicatorStyles":false}'>
 <title>Stage</title>
-<!-- ?v= busts the aggressive caches on TV/signage browsers after you update the files -->
-<link rel="stylesheet" href="stage.css?v=5">
+<!-- Load stage.css fresh every time (TV/signage browsers cache aggressively), so
+     copying in new files is all an update needs. stage.js reloads the page when
+     it sees the files change. -->
+<script>document.write('<link rel="stylesheet" href="stage.css?t=' + new Date().getTime() + '">');</script>
 </head>
 <body>
 
@@ -60,6 +62,6 @@
   if (ok) { document.write('<script src="htmx.min.js?v=1.9.12"><\/script>'); }
 })();
 </script>
-<script src="stage.js?v=5"></script>
+<script>document.write('<script src="stage.js?t=' + new Date().getTime() + '"><\/script>');</script>
 </body>
 </html>
