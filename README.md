@@ -100,6 +100,7 @@ Common ones:
 | To… | Add |
 |---|---|
 | hide the service order sidebar | `?sidebar=0` |
+| move the divide up under short slides | `?float=1` |
 | left-align slide text | `?align=left` |
 | make slide text bigger/smaller | `?cursize=80&nextsize=60` (px) |
 | make everything bigger/smaller | `?scale=1.3` |
@@ -134,6 +135,7 @@ Common ones:
 | `servicesize` | `20` px | service list text |
 | `labelsize` | `18` px | NEXT / SERVICE labels |
 | `split` | `58` % | current slide's share of the slide area; next gets the rest |
+| `float=1` | off | the divide floats up to just under the current slide's text, and the next slide gets the rest. `split` becomes the lowest the divide can go |
 | `notes` | `20` % | presentation notes band, `0` hides it |
 | `notessize` | `22` px | notes text |
 | `cursize` | 6.5% of screen height (70px at 1080p) | current-slide text size, the same on every slide |

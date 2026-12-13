@@ -42,6 +42,8 @@
  *   servicesize=PX service list text (20)
  *   labelsize=PX  "NEXT" / "SERVICE" labels (18)
  *   split=N       % of the slide area for the current slide (58); next gets the rest
+ *   float=1       let the divide float up to just under the current slide's text,
+ *                 giving the next slide the rest; split is then the lowest it goes
  *                 (next is kept big so it's readable if the slide change is late)
  *   notes=N       % of the slide area for presentation notes (20); 0 hides them
  *   notessize=PX  notes text (22)
@@ -77,6 +79,7 @@
 
   var FIT_GROW = opts.fit === '1';
   var VALIGN_MIDDLE = opts.valign === 'middle';
+  var FLOAT = opts.float === '1';
   var FIT_MAX = { cur: num(opts.curmax, 30) / 100, next: num(opts.nextmax, 45) / 100 };
 
   /** Fixed slide text sizes in px: given in the URL, or a share of the screen height. */
@@ -472,19 +475,58 @@
     }
   }
 
+  /** First direct child <div> of el carrying class c. */
+  function childWithClass(el, c) {
+    for (var n = el && el.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 1 && hasClass(n, c)) { return n; }
+    }
+    return null;
+  }
+
+  /**
+   * float=1: move the divide up to just under the current slide's text, giving
+   * the next slide the rest. The CSS split (split=N) is the lowest it can go;
+   * the current text is first sized against that, so a long verse still shrinks
+   * to fit there exactly as without float.
+   */
+  var FLOAT_GAP = 16; // px between the current text and the divide
+
+  function floatDivide(layout, curBox) {
+    var curEl = childWithClass(layout, 'cur'), nxtEl = childWithClass(layout, 'nxt');
+    var inner = curBox.firstChild;
+    if (!curEl || !nxtEl || !inner) { return; }
+    inner.style.marginTop = '0px'; // float implies top-aligned current text
+    var used = curBox.offsetTop + inner.offsetHeight + FLOAT_GAP;
+    if (used < curEl.offsetHeight) {
+      curEl.style.height = used + 'px';
+      nxtEl.style.top = used + 'px';
+    }
+  }
+
   function fitAll() {
     var root = $('slides');
     if (!root) { return; }
-    var divs = root.getElementsByTagName('div');
-    for (var i = 0; i < divs.length; i++) {
-      if (hasClass(divs[i], 'box')) { fitBox(divs[i]); }
+    var layout = childWithClass(root, 'layout');
+    var divs = root.getElementsByTagName('div'), boxes = [], curBox = null, i;
+    for (i = 0; i < divs.length; i++) {
+      if (!hasClass(divs[i], 'box')) { continue; }
+      if (divs[i].getAttribute('data-size') === 'cur') { curBox = divs[i]; } else { boxes.push(divs[i]); }
     }
+    if (FLOAT && layout) {
+      // back to the CSS split before measuring (resize / re-fit)
+      var c = childWithClass(layout, 'cur'), n = childWithClass(layout, 'nxt');
+      if (c) { c.style.height = ''; }
+      if (n) { n.style.top = ''; }
+    }
+    if (curBox) { fitBox(curBox); }
+    if (FLOAT && layout && curBox) { floatDivide(layout, curBox); }
+    for (i = 0; i < boxes.length; i++) { fitBox(boxes[i]); } // next text fits the area it ends up with
     updateDebug();
   }
 
   // ------------------------------------------------------------------ debug
 
-  var VERSION = '7';
+  var VERSION = '8';
 
   /** ?debug=1: what the page actually received and is doing, for troubleshooting on a TV. */
   function updateDebug() {
