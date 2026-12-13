@@ -23,25 +23,48 @@ It shows:
 
 ## Install
 
-Copy this folder into the `stages` folder inside OpenLP's data folder (in
-OpenLP: *Tools → Open Data Folder*). Don't put it in `remotes`, which belongs to
-the official remote and gets replaced when that updates.
+The files go in a folder of their own inside the **`stages`** folder in
+OpenLP's data folder, on the computer running OpenLP:
+
+| OS | Put the files in |
+|---|---|
+| Windows | `%APPDATA%\openlp\data\stages\htmx-stage\` |
+| Linux | `~/.local/share/openlp/stages/htmx-stage/` |
+| macOS | `~/Library/Application Support/openlp/Data/stages/htmx-stage/` |
+
+If you moved OpenLP's data location (*Settings → Configure OpenLP → Advanced*),
+use that folder instead. In OpenLP, *Tools → Open Data Folder* always opens the
+right one. Create the `stages` folder if it isn't there yet.
+
+When you're done, the folder should look like this:
 
 ```
-<OpenLP data folder>/stages/htmx-stage/stage.html
-                                      /stage.js
-                                      /stage.css
-                                      /htmx.min.js
+stages/
+└── htmx-stage/
+    ├── stage.html
+    ├── stage.js
+    ├── stage.css
+    └── htmx.min.js
 ```
 
-Then open the following URL, keeping the trailing slash:
+Or clone it straight there (Linux shown):
+
+```sh
+git clone https://github.com/henderb/openlp-stageview.git ~/.local/share/openlp/stages/htmx-stage
+```
+
+Don't put it in the `remotes` folder. That belongs to the official remote and
+gets replaced when that updates.
+
+You don't need to restart OpenLP. Open this URL on the stage display, keeping
+the trailing slash:
 
 ```
 http://<openlp-ip>:4316/stage/htmx-stage/
 ```
 
-The folder name is the last part of the URL, so name the folder whatever you
-like.
+The folder name is the last part of the URL, so you can name the folder
+anything. Just change the URL to match.
 
 After you update the files, bump the `?v=` number on `stage.css` / `stage.js`
 in `stage.html`, so TV browsers don't keep showing cached copies.
