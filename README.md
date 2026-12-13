@@ -23,18 +23,11 @@ It shows:
 
 ## Install
 
-The files go in a folder of their own inside the **`stages`** folder in
-OpenLP's data folder, on the computer running OpenLP:
-
-| OS | Put the files in |
-|---|---|
-| Windows | `%APPDATA%\openlp\data\stages\htmx-stage\` |
-| Linux | `~/.local/share/openlp/stages/htmx-stage/` |
-| macOS | `~/Library/Application Support/openlp/Data/stages/htmx-stage/` |
-
-If you moved OpenLP's data location (*Settings → Configure OpenLP → Advanced*),
-use that folder instead. In OpenLP, *Tools → Open Data Folder* always opens the
-right one. Create the `stages` folder if it isn't there yet.
+1. In OpenLP, choose **Tools → Open Data Folder**.
+2. In the folder that opens, open the **`stages`** folder. Create it if it
+   isn't there yet.
+3. Put this project's files in a folder of their own in there, e.g.
+   `htmx-stage`.
 
 When you're done, the folder should look like this:
 
@@ -47,11 +40,25 @@ stages/
     └── htmx.min.js
 ```
 
-Or clone it straight there (Linux shown):
+<details>
+<summary>Default data folder locations, or installing with git</summary>
+
+These are where *Open Data Folder* goes unless you moved OpenLP's data location
+in *Settings → Configure OpenLP → Advanced*:
+
+| OS | Data folder |
+|---|---|
+| Windows | `%APPDATA%\openlp\data` |
+| Linux | `~/.local/share/openlp` |
+| macOS | `~/Library/Application Support/openlp/Data` |
+
+To clone straight into place (Linux shown):
 
 ```sh
 git clone https://github.com/henderb/openlp-stageview.git ~/.local/share/openlp/stages/htmx-stage
 ```
+
+</details>
 
 Don't put it in the `remotes` folder. That belongs to the official remote and
 gets replaced when that updates.
