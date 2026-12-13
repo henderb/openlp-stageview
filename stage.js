@@ -29,6 +29,9 @@
  *   watch=S       check every S seconds whether stage.html/.js/.css changed on the
  *                 OpenLP computer, and reload when they have (default 15, 0 = off).
  *                 So copying in new files updates every display by itself.
+ *   bigimg=0      picture slides (Images, presentations) show OpenLP's small
+ *                 thumbnail only. By default the thumbnail is swapped for a
+ *                 full-size screenshot of the main screen, fetched once per slide.
  *   debug=1       show a small readout: version, the options the page actually
  *                 received, the text sizes in use, and the connection mode
  *
@@ -82,6 +85,7 @@
   var FIT_GROW = opts.fit === '1';
   var VALIGN_MIDDLE = opts.valign === 'middle';
   var FLOAT = opts.float === '1';
+  var BIG_IMG = opts.bigimg !== '0';
   var FIT_MAX = { cur: num(opts.curmax, 30) / 100, next: num(opts.nextmax, 45) / 100 };
 
   /** Fixed slide text sizes in px: given in the URL, or a share of the screen height. */
@@ -181,6 +185,7 @@
     wsOpen: false,
     polling: false,
     screen: '',        // BLANK / THEME / DESKTOP from the websocket state
+    picKey: '',        // item id + slide index when the live slide is a picture
     skew: 0,           // ms to add to the local clock (from OpenLP's Date header)
     lastChange: now(),
     bootedAt: now()
@@ -336,6 +341,7 @@
     }
     var cur = slides[idx];
     var nxt = slides[idx + 1];
+    state.picKey = cur.img ? (data.id || data.title || '') + '|' + idx : '';
 
     setText('item-title', data.title || '');
     setHtml('verse-order', verseOrderHtml(slides, idx));
@@ -346,7 +352,7 @@
     // current slide
     h += '<div class="cur">';
     if (cur.img) {
-      h += '<div class="box img-box"><img src="' + esc(cur.img) + '" alt=""></div>';
+      h += '<div class="box img-box"><img id="cur-img" src="' + esc(cur.img) + '" alt=""></div>';
     } else {
       h += '<div class="box" data-size="cur"><div class="fit">' + slideBody(cur) + '</div></div>';
     }
@@ -391,6 +397,40 @@
         esc(list[i].title) + '</li>';
     }
     return h;
+  }
+
+  // ------------------------------------------------------- full-size pictures
+
+  /**
+   * Picture slides only carry a small thumbnail in the slide data (88px tall for
+   * Images, 360px for presentations). OpenLP's /api/v2/core/live-image returns a
+   * full-size JPEG screenshot of the main screen, so fetch that once per slide
+   * and swap it in. Skipped while the main screen is blanked / showing the theme
+   * / desktop, because the screenshot would be of that: the thumbnail stays until
+   * the screen is shown again. Only the latest screenshot is kept.
+   */
+  var big = { key: '', src: '', want: '' };
+
+  function showBigImage() {
+    var img = $('cur-img');
+    if (img && big.key && big.key === state.picKey && img.src !== big.src) { img.src = big.src; }
+  }
+
+  function loadBigImage() {
+    var key = state.picKey;
+    if (!BIG_IMG || !key) { return; }
+    if (big.key === key) { showBigImage(); return; }
+    if (state.screen || big.want === key) { return; }
+    big.want = key;
+    get('/api/v2/core/live-image', function (raw) {
+      if (big.want === key) { big.want = ''; }
+      var d = parse(raw);
+      // Drop it if the slide moved on or the screen was hidden meanwhile.
+      if (!d || !d.binary_image || state.picKey !== key || state.screen) { return; }
+      big.key = key;
+      big.src = d.binary_image;
+      showBigImage();
+    }, function () { if (big.want === key) { big.want = ''; } });
   }
 
   // ------------------------------------------------------- post-render work
@@ -534,7 +574,7 @@
 
   // ------------------------------------------------------------------ debug
 
-  var VERSION = '9';
+  var VERSION = '10';
 
   /** ?debug=1: what the page actually received and is doing, for troubleshooting on a TV. */
   function updateDebug() {
@@ -565,7 +605,9 @@
       (window.innerWidth || 0) + 'x' + (window.innerHeight || 0) + '\n' +
       'options: ' + (given.length ? given.join(' ') : '(none)') + '\n' +
       'current text: ' + used('cur') + ' | next text: ' + used('next') +
-      (cur && cur.length && cur[0].img ? ' | live item is images: text sizes do not apply' : '');
+      (state.picKey ? '\npicture slide: ' + (big.key === state.picKey ? 'full-size screenshot' :
+        (!BIG_IMG ? 'thumbnail (bigimg=0)' : (state.screen ? 'thumbnail until the main screen is shown' :
+        'thumbnail, fetching full size'))) : '');
     setText('debug', t);
   }
 
@@ -592,7 +634,7 @@
   }
 
   function afterRender(el) {
-    if (el.id === 'slides') { state.lastChange = now(); liftDarkText(el); fitAll(); }
+    if (el.id === 'slides') { state.lastChange = now(); liftDarkText(el); fitAll(); loadBigImage(); }
     if (el.id === 'service') { scrollServiceToCurrent(); updateNextItemHint(); }
   }
 
@@ -690,6 +732,7 @@
     if (opts.clock == null) { state.twelve = !!s.twelve; }
     state.screen = s.blank ? 'BLANK' : (s.theme ? 'THEME' : (s.display ? 'DESKTOP' : ''));
     updateConn();
+    loadBigImage(); // screen shown again: the slide may still need its full-size picture
     tick();
   }
 

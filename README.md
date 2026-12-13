@@ -22,6 +22,10 @@ It shows:
 - **Service order** sidebar, a clock and BLANK / THEME / DESKTOP / OFFLINE badges
 - **Presentations:** slide notes, and slide images when OpenLP's thumbnails
   setting is on
+- **Pictures at full size:** for Images and presentation slides it fetches a
+  full-resolution screenshot of the main screen once per slide, instead of the
+  tiny thumbnail OpenLP sends (88 px tall for Images). While the main screen is
+  blanked it keeps the thumbnail rather than showing a black picture
 
 ## Install
 
@@ -116,6 +120,7 @@ Common ones:
 | `plain=1` | off | plain lyrics, without OpenLP's formatting HTML |
 | `colors=0` | on | drop formatting-tag colours. By default they're kept, but colours too dark for a black stage (`{b}` black, `{bl}` blue, `{pp}` purple) are lightened |
 | `poll=1` | off | never use the websocket, always poll |
+| `bigimg=0` | on | picture slides show OpenLP's small thumbnail only, without fetching a full-size screenshot of the main screen |
 | `watch=S` | `15` | check every S seconds for updated stage files on the OpenLP computer and reload when they change. `0` = off |
 | `reload=H` | `12` | reload every H hours to free memory on long-running players. It waits until the slide hasn't changed for a minute and only reloads if OpenLP answers. `0` = never |
 | `htmx=0\|1` | auto | force the plain-XHR path / force htmx |
@@ -153,7 +158,7 @@ slide stays at exactly the size you set.
 
 - **Your option isn't listed:** the URL is wrong. Options go after the trailing
   `/` and are joined with `&`.
-- **It says "live item is images":** text sizes don't apply to picture slides.
+- **It says "picture slide":** text sizes don't apply to picture slides.
   Put a song live to test.
 - **It says "shrunk to … to fit":** that current slide is too long for the size
   you asked for. ("runs off the bottom" means the same for a next slide.)
