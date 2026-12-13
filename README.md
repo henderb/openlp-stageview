@@ -26,8 +26,9 @@ It shows:
 1. In OpenLP, choose **Tools → Open Data Folder**.
 2. In the folder that opens, open the **`stages`** folder. Create it if it
    isn't there yet.
-3. Put this project's files in a folder of their own in there, e.g.
-   `htmx-stage`.
+3. Inside `stages`, **create a new folder** named `htmx-stage` and put this
+   project's files **inside that folder**, not loose in `stages`. Each stage
+   view lives in its own folder, and the folder's name is part of the URL.
 
 When you're done, the folder should look like this:
 
@@ -71,7 +72,14 @@ http://<openlp-ip>:4316/stage/htmx-stage/
 ```
 
 The folder name is the last part of the URL, so you can name the folder
-anything. Just change the URL to match.
+anything. Just change the URL to match. (GitHub's *Download ZIP* unpacks to
+`openlp-stageview-main`, which works too, at `/stage/openlp-stageview-main/`.)
+
+**Getting "Not Found"?** `stage.html` is almost certainly in the wrong place.
+For `/stage/htmx-stage/`, OpenLP opens exactly
+`<data folder>/stages/htmx-stage/stage.html`. If the files are loose in
+`stages/` or nested one folder too deep (e.g. `stages/htmx-stage/htmx-stage/`),
+it can't find them.
 
 After you update the files, bump the `?v=` number on `stage.css` / `stage.js`
 in `stage.html`, so TV browsers don't keep showing cached copies.
