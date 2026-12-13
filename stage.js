@@ -32,6 +32,15 @@
  *   bigimg=0      picture slides (Images, presentations) show OpenLP's small
  *                 thumbnail only. By default the thumbnail is swapped for a
  *                 full-size screenshot of the main screen, fetched once per slide.
+ *   obs=HOST[:PORT]  show OBS LIVE / REC badges from OBS's websocket server
+ *                 (Tools > WebSocket Server Settings in OBS 28+; port 4455).
+ *                 obs=1 means OBS runs on the OpenLP computer.
+ *   obspass=PW    that server's password (or turn authentication off in OBS)
+ *   obsaudio=NAME an OBS audio input (as named in OBS's mixer) to watch: shows
+ *                 AUDIO while it has signal, MUTED when muted in OBS, NO AUDIO
+ *                 after obshold seconds of silence (amber while live/recording)
+ *   obshold=S     how long a signal counts as recent (10)
+ *   obsdb=N       level in dBFS that counts as signal (-50)
  *   debug=1       show a small readout: version, the options the page actually
  *                 received, the text sizes in use, and the connection mode
  *
@@ -109,7 +118,7 @@
     if (scaled || has('header')) {
       css += '#header{height:' + px(header) + ';line-height:' + px(header) + '}' +
         '#main,#sidebar{top:' + px(header) + '}' +
-        '#screen-flag{line-height:' + px(header * 0.54) + ';font-size:' + px(header * 0.32) + '}';
+        '#screen-flag,.badge{line-height:' + px(header * 0.54) + ';font-size:' + px(header * 0.32) + '}';
     }
     if (scaled || has('header') || has('clocksize')) {
       css += '#clock{font-size:' + px(num(opts.clocksize, header * 36 / 56)) + '}';
@@ -574,7 +583,7 @@
 
   // ------------------------------------------------------------------ debug
 
-  var VERSION = '10';
+  var VERSION = '11';
 
   /** ?debug=1: what the page actually received and is doing, for troubleshooting on a TV. */
   function updateDebug() {
@@ -607,7 +616,7 @@
       'current text: ' + used('cur') + ' | next text: ' + used('next') +
       (state.picKey ? '\npicture slide: ' + (big.key === state.picKey ? 'full-size screenshot' :
         (!BIG_IMG ? 'thumbnail (bigimg=0)' : (state.screen ? 'thumbnail until the main screen is shown' :
-        'thumbnail, fetching full size'))) : '');
+        'thumbnail, fetching full size'))) : '') + obsDebug();
     setText('debug', t);
   }
 
@@ -898,6 +907,241 @@
     if (!document.hidden) { refreshAll(); fitAll(); }
   }
 
+  // --------------------------------------------------------------------- OBS
+
+  /**
+   * OBS status badges (obs=HOST[:PORT]): LIVE / REC from OBS's built-in
+   * websocket (obs-websocket 5, OBS 28+), and with obsaudio=NAME a light
+   * showing whether that OBS audio input has had signal in the last obshold
+   * seconds, or is muted in OBS. The browser talks to OBS directly.
+   */
+  var OBS_ON = !!opts.obs && opts.obs !== '0';
+  var OBS_AUDIO = opts.obsaudio || '';
+  var OBS_HOLD_MS = num(opts.obshold, 10) * 1000;
+  var OBS_FLOOR = Math.pow(10, num(opts.obsdb, -50) / 20); // dBFS -> linear
+  var obs = {
+    ws: null, up: false, authFailed: false, fails: 0, lastMsg: 0, reqId: 0,
+    stream: '', rec: '', recPaused: false,
+    muted: false, found: null, lastSignal: 0, peak: 0, inputs: [], version: '',
+    html: null
+  };
+
+  // SHA-256 of a binary string (one char per byte), returned as a binary
+  // string. Needed for the OBS password: crypto.subtle only exists on https.
+  var SHA_K = [];
+  (function () {
+    var n = 2, found = 0, i, prime;
+    function frac(x) { return ((x - Math.floor(x)) * 4294967296) | 0; }
+    while (found < 64) {
+      prime = true;
+      for (i = 2; i * i <= n; i++) { if (n % i === 0) { prime = false; break; } }
+      if (prime) { SHA_K[found++] = frac(Math.pow(n, 1 / 3)); }
+      n++;
+    }
+  })();
+
+  function sha256(msg) {
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var len = msg.length, words = [], i, j, w = [], a, b, c, d, e, f, g, h, t1, t2, s0, s1, out = '';
+    for (i = 0; i < len; i++) { words[i >> 2] |= (msg.charCodeAt(i) & 0xff) << (24 - (i % 4) * 8); }
+    words[len >> 2] |= 0x80 << (24 - (len % 4) * 8);
+    var nWords = (((len + 8) >> 6) + 1) * 16;
+    for (i = 0; i < nWords; i++) { words[i] = words[i] | 0; }
+    words[nWords - 1] = len * 8;
+    function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+    for (i = 0; i < nWords; i += 16) {
+      for (j = 0; j < 64; j++) {
+        if (j < 16) { w[j] = words[i + j]; } else {
+          s0 = rotr(w[j - 15], 7) ^ rotr(w[j - 15], 18) ^ (w[j - 15] >>> 3);
+          s1 = rotr(w[j - 2], 17) ^ rotr(w[j - 2], 19) ^ (w[j - 2] >>> 10);
+          w[j] = (w[j - 16] + s0 + w[j - 7] + s1) | 0;
+        }
+      }
+      a = H[0]; b = H[1]; c = H[2]; d = H[3]; e = H[4]; f = H[5]; g = H[6]; h = H[7];
+      for (j = 0; j < 64; j++) {
+        t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[j] + w[j]) | 0;
+        t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+    }
+    for (i = 0; i < 8; i++) {
+      out += String.fromCharCode((H[i] >>> 24) & 0xff, (H[i] >>> 16) & 0xff, (H[i] >>> 8) & 0xff, H[i] & 0xff);
+    }
+    return out;
+  }
+
+  var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  function base64(bin) {
+    var out = '', i, n;
+    for (i = 0; i < bin.length; i += 3) {
+      n = (bin.charCodeAt(i) << 16) | ((bin.charCodeAt(i + 1) || 0) << 8) | (bin.charCodeAt(i + 2) || 0);
+      out += B64.charAt(n >> 18) + B64.charAt((n >> 12) & 63) +
+        (i + 1 < bin.length ? B64.charAt((n >> 6) & 63) : '=') + (i + 2 < bin.length ? B64.charAt(n & 63) : '=');
+    }
+    return out;
+  }
+  function utf8Bytes(s) { return unescape(encodeURIComponent(s)); }
+
+  function obsAuth(password, salt, challenge) {
+    var secret = base64(sha256(utf8Bytes(password + salt)));
+    return base64(sha256(utf8Bytes(secret + challenge)));
+  }
+
+  function obsUrl() {
+    var v = opts.obs === '1' ? window.location.hostname : opts.obs;
+    if (/^wss?:\/\//.test(v)) { return v; }
+    return 'ws://' + v + (/:\d+$/.test(v) ? '' : ':4455');
+  }
+
+  function obsSend(op, d) {
+    try { obs.ws.send(JSON.stringify({ op: op, d: d })); } catch (e) { /* reconnect handles it */ }
+  }
+  function obsRequest(type, data) {
+    obsSend(6, { requestType: type, requestId: 'r' + (++obs.reqId), requestData: data || {} });
+  }
+
+  function obsSync() {
+    obsRequest('GetStreamStatus');
+    obsRequest('GetRecordStatus');
+    if (OBS_AUDIO) { obsRequest('GetInputMute', { inputName: OBS_AUDIO }); }
+  }
+
+  function outputState(active, st) {
+    if (st === 'OBS_WEBSOCKET_OUTPUT_STARTING' || st === 'OBS_WEBSOCKET_OUTPUT_RECONNECTING') { return 'wait'; }
+    if (st === 'OBS_WEBSOCKET_OUTPUT_STOPPING' || st === 'OBS_WEBSOCKET_OUTPUT_STOPPED') { return ''; }
+    return active ? 'on' : '';
+  }
+
+  function onObsMessage(m) {
+    var d = m.d || {}, ev, data, i, j, lv, peak;
+    obs.lastMsg = now();
+    if (m.op === 0) {                       // Hello
+      var id = { rpcVersion: 1, eventSubscriptions: 1 | (1 << 3) | (1 << 6) | (OBS_AUDIO ? 1 << 16 : 0) };
+      if (d.authentication) {
+        id.authentication = obsAuth(opts.obspass || '', d.authentication.salt, d.authentication.challenge);
+      }
+      obs.version = d.obsWebSocketVersion || '';
+      obsSend(1, id);
+    } else if (m.op === 2) {                // Identified
+      obs.up = true; obs.fails = 0; obs.authFailed = false;
+      obsSync();
+      obsRequest('GetInputList');
+    } else if (m.op === 7) {                // RequestResponse
+      data = d.responseData || {};
+      var ok = d.requestStatus && d.requestStatus.result;
+      if (d.requestType === 'GetStreamStatus' && ok) {
+        obs.stream = data.outputReconnecting ? 'wait' : (data.outputActive ? 'on' : '');
+      } else if (d.requestType === 'GetRecordStatus' && ok) {
+        obs.rec = data.outputActive ? 'on' : ''; obs.recPaused = !!data.outputPaused;
+      } else if (d.requestType === 'GetInputMute') {
+        obs.found = !!ok; obs.muted = ok ? !!data.inputMuted : false;
+      } else if (d.requestType === 'GetInputList' && ok) {
+        obs.inputs = [];
+        for (i = 0; i < (data.inputs || []).length; i++) { obs.inputs.push(data.inputs[i].inputName); }
+      }
+    } else if (m.op === 5) {                // Event
+      ev = d.eventType; data = d.eventData || {};
+      if (ev === 'StreamStateChanged') {
+        obs.stream = outputState(data.outputActive, data.outputState);
+      } else if (ev === 'RecordStateChanged') {
+        obs.rec = outputState(data.outputActive, data.outputState);
+        if (data.outputState === 'OBS_WEBSOCKET_OUTPUT_PAUSED') { obs.recPaused = true; obs.rec = 'on'; }
+        if (data.outputState === 'OBS_WEBSOCKET_OUTPUT_RESUMED' || !obs.rec) { obs.recPaused = false; }
+      } else if (ev === 'InputMuteStateChanged' && data.inputName === OBS_AUDIO) {
+        obs.muted = !!data.inputMuted;
+      } else if (ev === 'InputCreated' || ev === 'InputRemoved' || ev === 'InputNameChanged') {
+        obsRequest('GetInputList');
+        if (OBS_AUDIO) { obsRequest('GetInputMute', { inputName: OBS_AUDIO }); }
+      } else if (ev === 'InputVolumeMeters') {
+        peak = 0;
+        for (i = 0; i < (data.inputs || []).length; i++) {
+          if (data.inputs[i].inputName !== OBS_AUDIO) { continue; }
+          lv = data.inputs[i].inputLevelsMul || [];
+          for (j = 0; j < lv.length; j++) { if (lv[j] && lv[j][1] > peak) { peak = lv[j][1]; } }
+        }
+        obs.peak = peak;
+        if (peak >= OBS_FLOOR) { obs.lastSignal = now(); }
+      }
+    }
+    renderObs();
+  }
+
+  function badge(cls, text) { return '<span class="badge ' + cls + '">' + text + '</span>'; }
+
+  function renderObs() {
+    if (!OBS_ON) { return; }
+    var h = '';
+    if (obs.authFailed) {
+      h = badge('b-warn', 'OBS PASSWORD?');
+    } else if (!obs.up) {
+      h = badge('b-off', 'OBS?');
+    } else {
+      if (obs.stream) { h += badge(obs.stream === 'on' ? 'b-live' : 'b-warn', obs.stream === 'on' ? 'LIVE' : 'LIVE&hellip;'); }
+      if (obs.rec) { h += badge(obs.recPaused ? 'b-warn' : 'b-live', obs.recPaused ? 'REC PAUSED' : 'REC'); }
+      if (OBS_AUDIO) {
+        if (obs.found === false) {
+          h += badge('b-warn', 'AUDIO?');
+        } else if (obs.muted) {
+          h += badge('b-live', 'MUTED');
+        } else if (obs.lastSignal && now() - obs.lastSignal < OBS_HOLD_MS) {
+          h += badge('b-ok', 'AUDIO');
+        } else {
+          // Silence only matters while it's going out: warn then, else just grey.
+          h += badge(obs.stream || obs.rec ? 'b-warn' : 'b-off', 'NO AUDIO');
+        }
+      }
+    }
+    if (h !== obs.html) { obs.html = h; setHtml('obs', h); }
+  }
+
+  function connectObs() {
+    if (!OBS_ON || !window.WebSocket) { return; }
+    var ws;
+    try { ws = new WebSocket(obsUrl()); } catch (e) { retryObs(); return; }
+    obs.ws = ws;
+    ws.onmessage = function (evt) {
+      var m = typeof evt.data === 'string' ? parse(evt.data) : null;
+      if (m) { onObsMessage(m); }
+    };
+    ws.onclose = function (evt) {
+      if (obs.ws !== ws) { return; }
+      obs.ws = null; obs.up = false;
+      obs.authFailed = evt && evt.code === 4009;
+      renderObs();
+      retryObs();
+    };
+    ws.onerror = function () { /* onclose follows */ };
+  }
+
+  function retryObs() {
+    obs.fails++;
+    // OBS is often simply not running yet: keep trying, gently. A wrong
+    // password won't fix itself, so wait longer.
+    var wait = obs.authFailed ? 60000 : Math.min(30000, 2000 * obs.fails);
+    window.setTimeout(connectObs, wait);
+  }
+
+  function obsHeartbeat() {
+    if (!obs.ws || !obs.up) { return; }
+    // TVs can drop sockets without closing them: if OBS has gone quiet, reconnect.
+    if (now() - obs.lastMsg > 40000) { try { obs.ws.close(); } catch (e) { /* ignore */ } return; }
+    obsSync();
+  }
+
+  function obsDebug() {
+    if (!OBS_ON) { return ''; }
+    var t = '\nOBS ' + obsUrl() + ': ' + (obs.up ? 'connected' + (obs.version ? ' (websocket ' + obs.version + ')' : '') :
+      (obs.authFailed ? 'wrong or missing obspass' : 'not connected'));
+    if (obs.up && OBS_AUDIO) {
+      t += ' | audio "' + OBS_AUDIO + '": ' + (obs.found === false ? 'NOT FOUND' :
+        (obs.muted ? 'muted' : (obs.peak > 0 ? Math.round(20 * Math.log(obs.peak) / Math.LN10) + ' dB' : 'silent')));
+    }
+    if (obs.up && (!OBS_AUDIO || obs.found === false)) { t += ' | OBS inputs: ' + obs.inputs.join(', '); }
+    return t;
+  }
+
   // ------------------------------------------------------------------- clock
 
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
@@ -922,7 +1166,7 @@
     }
 
     tick();
-    window.setInterval(function () { tick(); updateConn(); updateDebug(); }, 1000);
+    window.setInterval(function () { tick(); updateConn(); renderObs(); updateDebug(); }, 1000);
 
     // Safety net: OpenLP's websocket is silent when idle, so a socket a TV
     // dropped without closing looks healthy. Re-fetch now and then (no redraw
@@ -947,6 +1191,7 @@
 
     if (!hasHtmx) { refreshAll(); } // htmx's own "load" trigger covers the normal path
     startLive();
+    if (OBS_ON) { renderObs(); connectObs(); window.setInterval(obsHeartbeat, 15000); }
   }
 
   if (document.readyState === 'loading') {

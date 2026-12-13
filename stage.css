@@ -112,7 +112,8 @@ html, body {
   padding: 0 2px;
 }
 
-#screen-flag {
+#screen-flag,
+.badge {
   display: inline-block;
   padding: 0 10px;
   font-size: 18px;
@@ -127,6 +128,13 @@ html, body {
 #screen-flag:empty {
   display: none;
 }
+
+/* OBS badges: same look as the screen flag */
+#screen-flag, .badge { margin-left: 8px; }
+.b-live { background: #b00; }
+.b-warn { background: #c80; color: #000; }
+.b-ok { background: #1a7a1a; }
+.b-off { background: #333; color: #999; }
 
 #conn {
   display: inline-block;

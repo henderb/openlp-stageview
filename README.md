@@ -20,6 +20,8 @@ It shows:
   of an item it shows **Next: _title of the next service item_**
 - **Verse order** in the header (V1 C1 V2 C1 …) with the live slide highlighted
 - **Service order** sidebar, a clock and BLANK / THEME / DESKTOP / OFFLINE badges
+- **OBS badges** (optional): LIVE and REC, and an AUDIO / NO AUDIO / MUTED light
+  for the OBS audio input carrying the mix. See [OBS](#obs)
 - **Presentations:** slide notes, and slide images when OpenLP's thumbnails
   setting is on
 - **Pictures at full size:** for Images and presentation slides it fetches a
@@ -120,6 +122,11 @@ Common ones:
 | `plain=1` | off | plain lyrics, without OpenLP's formatting HTML |
 | `colors=0` | on | drop formatting-tag colours. By default they're kept, but colours too dark for a black stage (`{b}` black, `{bl}` blue, `{pp}` purple) are lightened |
 | `poll=1` | off | never use the websocket, always poll |
+| `obs=HOST[:PORT]` | off | show OBS LIVE / REC badges. `obs=1` = OBS on the OpenLP PC. See [OBS](#obs) |
+| `obspass=PW` | none | OBS WebSocket server password |
+| `obsaudio=NAME` | none | OBS audio input to watch for signal / mute |
+| `obshold=S` | `10` | seconds a signal counts as recent |
+| `obsdb=N` | `-50` | level in dBFS that counts as signal |
 | `bigimg=0` | on | picture slides show OpenLP's small thumbnail only, without fetching a full-size screenshot of the main screen |
 | `watch=S` | `15` | check every S seconds for updated stage files on the OpenLP computer and reload when they change. `0` = off |
 | `reload=H` | `12` | reload every H hours to free memory on long-running players. It waits until the slide hasn't changed for a minute and only reloads if OpenLP answers. `0` = never |
@@ -163,6 +170,46 @@ slide stays at exactly the size you set.
 - **It says "shrunk to … to fit":** that current slide is too long for the size
   you asked for. ("runs off the bottom" means the same for a next slide.)
 - **There's no readout at all:** the old `stage.js` is still in the folder.
+
+## OBS
+
+The stage view can show whether OBS is streaming (**LIVE**) and recording
+(**REC**), and whether the stream is getting sound. It talks to OBS's built-in
+WebSocket server (OBS 28 or newer) directly, so no extra software is needed.
+
+1. In OBS, choose **Tools → WebSocket Server Settings**, tick **Enable
+   WebSocket server**, and note the port (4455) and password. **Show Connect
+   Info** shows the PC's IP address.
+2. Add to the stage URL: `obs=` and the OBS PC's IP address (or `obs=1` if OBS
+   runs on the OpenLP PC), `obspass=` and the password, and `obsaudio=` and the
+   name of the audio input carrying your mix, exactly as OBS's Audio Mixer
+   shows it. Spaces in the name are written `%20`:
+
+```
+http://192.168.1.50:4316/stage/htmx-stage/?obs=192.168.1.60&obspass=PASSWORD&obsaudio=Mic/Aux
+```
+
+| Badge | Means |
+|---|---|
+| **LIVE** (red) | streaming. Amber `LIVE…` while starting or reconnecting |
+| **REC** (red) | recording. Amber `REC PAUSED` when paused |
+| **AUDIO** (green) | that input has had signal in the last 10 seconds |
+| **NO AUDIO** | no signal for 10 seconds. Grey normally, amber while live or recording |
+| **MUTED** (red) | that input is muted in OBS |
+| **AUDIO?** (amber) | OBS has no input with that name. `debug=1` lists the names it has |
+| **OBS?** (grey) | can't reach OBS (not running, wrong address, or WebSocket server off). It keeps retrying |
+| **OBS PASSWORD?** (amber) | OBS rejected the password |
+
+The password sits in the URL, so anyone who can see the player's settings can
+see it. On a church LAN that's usually fine. You can also turn off
+authentication in OBS's WebSocket settings and leave out `obspass`.
+
+**The mixing desk:** it only hears what reaches OBS. A channel muted on the desk
+shows up as NO AUDIO, not MUTED, and with a single mix input it can't tell the
+pastor's mic from the band. Reading the Soundcraft Si Expression directly isn't
+supported: its MIDI only sends program changes, and its HiQnet network protocol
+(what ViSi Remote uses) has no published way to read channel meters, names or
+mutes.
 
 ## Running unattended
 
