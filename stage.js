@@ -25,6 +25,8 @@
  *                 players (default 12, 0 = never). Waits for a quiet moment and
  *                 only reloads if OpenLP is reachable.
  *   htmx=0|1      force the plain-XHR path / force htmx (see stage.html)
+ *   debug=1       show a small readout: version, the options the page actually
+ *                 received, the text sizes in use, and the connection mode
  *
  *   Sizes (defaults in brackets; px values are multiplied by scale)
  *   scale=N       multiply every px size below (1). Try 0.7 on 720p, 1.5 on big TVs
@@ -55,7 +57,9 @@
 
   var opts = (function () {
     var out = {};
-    var q = window.location.search.replace(/^\?/, '').split('&');
+    // Split on "&" and also on a stray second "?" (?a=1?b=2), an easy slip when
+    // typing a URL into a signage player.
+    var q = window.location.search.replace(/^\?/, '').split(/[&?]/);
     for (var i = 0; i < q.length; i++) {
       if (!q[i]) { continue; }
       var kv = q[i].split('=');
@@ -460,6 +464,41 @@
     for (var i = 0; i < divs.length; i++) {
       if (hasClass(divs[i], 'box')) { fitBox(divs[i]); }
     }
+    updateDebug();
+  }
+
+  // ------------------------------------------------------------------ debug
+
+  var VERSION = '4';
+
+  /** ?debug=1: what the page actually received and is doing, for troubleshooting on a TV. */
+  function updateDebug() {
+    if (opts.debug !== '1') { return; }
+    var el = $('debug');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'debug';
+      el.style.cssText = 'position:absolute;left:0;bottom:0;z-index:9;max-width:100%;padding:4px 8px;' +
+        'background:#ff0;color:#000;font:14px/1.3 monospace;white-space:pre-wrap;word-wrap:break-word';
+      document.body.appendChild(el);
+    }
+    var given = [], k;
+    for (k in opts) { if (opts.hasOwnProperty(k)) { given.push(k + '=' + opts[k]); } }
+    var used = function (role) {
+      var f = document.querySelector ? document.querySelector('[data-size="' + role + '"] .fit') : null;
+      var target = FIT_GROW ? 'fill' : textSize(role) + 'px';
+      if (!f) { return target + ' (no text slide showing)'; }
+      var actual = f.style.fontSize;
+      return target + (FIT_GROW || actual === target ? '' : ', shrunk to ' + actual + ' to fit');
+    };
+    var cur = state.item && state.item.slides;
+    var t = 'stage.js v' + VERSION + ' | ' + (hasHtmx ? 'htmx' : 'plain XHR') + ' | ' +
+      (state.wsOpen ? 'websocket' : (state.polling ? 'polling' : 'connecting')) + ' | screen ' +
+      (window.innerWidth || 0) + 'x' + (window.innerHeight || 0) + '\n' +
+      'options: ' + (given.length ? given.join(' ') : '(none)') + '\n' +
+      'current text: ' + used('cur') + ' | next text: ' + used('next') +
+      (cur && cur.length && cur[0].img ? ' | live item is images: text sizes do not apply' : '');
+    setText('debug', t);
   }
 
   function updateNextItemHint() {
@@ -721,7 +760,7 @@
     }
 
     tick();
-    window.setInterval(function () { tick(); updateConn(); }, 1000);
+    window.setInterval(function () { tick(); updateConn(); updateDebug(); }, 1000);
 
     // Safety net: OpenLP's websocket is silent when idle, so a socket a TV
     // dropped without closing looks healthy. Re-fetch now and then (no redraw

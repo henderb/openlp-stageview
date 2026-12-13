@@ -111,6 +111,7 @@ Common ones:
 | `poll=1` | off | never use the websocket, always poll |
 | `reload=H` | `12` | reload every H hours to free memory on long-running players. It waits until the slide hasn't changed for a minute and only reloads if OpenLP answers. `0` = never |
 | `htmx=0\|1` | auto | force the plain-XHR path / force htmx |
+| `debug=1` | off | yellow readout at the bottom: version, the options the page actually received, and the text sizes in use |
 
 ### Sizes
 
@@ -135,6 +136,16 @@ Common ones:
 
 A slide too long to fit at `cursize`/`nextsize` shrinks just enough to fit, so
 lyrics are never cut off. Every other slide stays at exactly the size you set.
+
+**Sizes not changing?** Add `&debug=1` and check the yellow readout.
+
+- **Your option isn't listed:** the URL is wrong. Options go after the trailing
+  `/` and are joined with `&`.
+- **It says "live item is images":** text sizes don't apply to picture slides.
+  Put a song live to test.
+- **It says "shrunk to … to fit":** that slide is too long for the size you
+  asked for.
+- **There's no readout at all:** the old `stage.js` is still in the folder.
 
 ## Running unattended
 
