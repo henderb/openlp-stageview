@@ -181,6 +181,7 @@
   var RELOAD_MS = num(opts.reload, 12) * 3600000;
   var RELOAD_QUIET_MS = 60000;  // only reload when the slide hasn't changed for this long
   var WATCH_MS = num(opts.watch, 15) * 1000; // how often to check for updated stage files
+  var BIG_IMG_REFETCH_MS = 1000; // one delayed re-fetch in case OpenLP was still rendering the slide
 
   function now() { return new Date().getTime(); }
 
@@ -418,18 +419,18 @@
    * / desktop, because the screenshot would be of that: the thumbnail stays until
    * the screen is shown again. Only the latest screenshot is kept.
    */
-  var big = { key: '', src: '', want: '' };
+  var big = { key: '', src: '', want: '', refetched: '', timer: null };
+
+  function clearBigTimer() {
+    if (big.timer) { window.clearTimeout(big.timer); big.timer = null; }
+  }
 
   function showBigImage() {
     var img = $('cur-img');
     if (img && big.key && big.key === state.picKey && img.src !== big.src) { img.src = big.src; }
   }
 
-  function loadBigImage() {
-    var key = state.picKey;
-    if (!BIG_IMG || !key) { return; }
-    if (big.key === key) { showBigImage(); return; }
-    if (state.screen || big.want === key) { return; }
+  function fetchBigImage(key, isRefetch) {
     big.want = key;
     get('/api/v2/core/live-image', function (raw) {
       if (big.want === key) { big.want = ''; }
@@ -439,7 +440,26 @@
       big.key = key;
       big.src = d.binary_image;
       showBigImage();
+      if (isRefetch) {
+        big.refetched = key;
+      } else if (big.refetched !== key) {
+        clearBigTimer();
+        big.timer = window.setTimeout(function () {
+          big.timer = null;
+          if (!BIG_IMG || state.picKey !== key || state.screen || big.want === key || big.refetched === key) { return; }
+          fetchBigImage(key, true);
+        }, BIG_IMG_REFETCH_MS);
+      }
     }, function () { if (big.want === key) { big.want = ''; } });
+  }
+
+  function loadBigImage() {
+    var key = state.picKey;
+    if (!BIG_IMG || !key) { clearBigTimer(); return; }
+    if (big.key === key) { showBigImage(); return; }
+    if (state.screen || big.want === key) { return; }
+    clearBigTimer();
+    fetchBigImage(key, false);
   }
 
   // ------------------------------------------------------- post-render work
